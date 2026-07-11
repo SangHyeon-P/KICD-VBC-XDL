@@ -1,0 +1,3867 @@
+<!DOCTYPE html>
+<!--
+  주의: 본 코드는 탐구 및 시연을 위한 자작 암호 시스템 구현이다.
+  표준 암호 수준의 안전성이 증명된 구현으로 간주해서는 안 된다.
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>매듭 암호 워크벤치 · v4.3-OPT KICD-VBC-XDL · RⅠ Tangle Visual</title>
+
+<style>
+  /* 화면의 색상, 배치, 입력창, 버튼, 매듭 시각화 영역을 정의하는 부분이다.
+     암호 연산 자체에는 관여하지 않고, 워크벤치가 보기 좋고 조작 가능하도록 만든다. */
+  /* 자주 사용하는 색상을 변수로 미리 정한다. 이후 색상을 바꿀 때 이 부분만 수정하면 된다. */
+  :root{
+    --bg:#0a0e14; --panel:#111722; --panel2:#0d131c; --line:#1e2a3a;
+    --ink:#e8eef7; --ink-dim:#8a9bb3; --ink-faint:#54657d;
+    --cyan:#36e0c8; --cyan-dim:#1d9e8c; --amber:#f0a830; --violet:#9b7bff;
+    --red:#ff5d6c; --green:#5ddb8e; --blue:#58a6ff; --grid:#15202e;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:"SF Mono",ui-monospace,"Cascadia Code","Roboto Mono",Menlo,monospace;
+    font-size:13px; line-height:1.5; overflow:hidden;
+  }
+  /* 전체 화면을 왼쪽 입력부, 중앙 매듭 시각화, 오른쪽 출력부의 3열로 나눈다. */
+  .app{display:grid;grid-template-columns:330px 1fr 390px;height:100vh}
+  @media(max-width:1150px){
+    body{overflow:auto}
+    .app{grid-template-columns:1fr;grid-template-rows:auto 70vh auto;height:auto}
+    #stage{min-height:70vh}
+  }
+
+  .col{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .col.right{border-right:none;border-left:1px solid var(--line)}
+  .col-head{
+    padding:16px 18px 12px;border-bottom:1px solid var(--line);
+    display:flex;align-items:baseline;gap:8px;flex-shrink:0;
+  }
+  .col-head .idx{color:var(--cyan);font-size:11px;letter-spacing:.15em}
+  .col-head h2{font-size:13px;font-weight:600;letter-spacing:.02em}
+  .col-body{padding:14px 18px;overflow-y:auto;flex:1;min-height:0}
+
+  .brand{padding:18px;border-bottom:1px solid var(--line);flex-shrink:0}
+  .brand .glyph{color:var(--cyan);font-size:11px;letter-spacing:.3em;margin-bottom:6px}
+  .brand h1{font-size:15px;font-weight:600;letter-spacing:.01em;line-height:1.35}
+  .brand .sub{color:var(--ink-faint);font-size:11px;margin-top:4px}
+
+  /* 사용자가 평문, 토큰, 설정값을 입력하는 공통 입력창 스타일이다. */
+  .field{margin-bottom:14px}
+  .field label{display:block;color:var(--ink-dim);font-size:11px;margin-bottom:5px;letter-spacing:.03em}
+  .field input[type=text],.field input[type=number],.field select,textarea{
+    width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--ink);
+    padding:8px 10px;font-family:inherit;font-size:12px;border-radius:4px;
+  }
+  textarea{min-height:92px;resize:vertical}
+  .field input:focus,.field select:focus,textarea:focus{outline:none;border-color:var(--cyan-dim)}
+  .row{display:flex;gap:8px}
+  .row>*{flex:1}
+
+  /* 실제 암호화·복호화처럼 핵심 동작을 실행하는 버튼이다. */
+  button.act{
+    width:100%;background:var(--cyan);color:#06231f;border:none;padding:10px;
+    font-family:inherit;font-size:12px;font-weight:700;border-radius:5px;cursor:pointer;
+    letter-spacing:.03em;transition:.15s;margin-bottom:8px;
+  }
+  button.act:hover{background:#4ff0d8}
+  button.ghost{
+    width:100%;background:transparent;color:var(--ink-dim);border:1px solid var(--line);
+    padding:8px;font-family:inherit;font-size:11px;border-radius:5px;cursor:pointer;transition:.15s;margin-bottom:8px;
+  }
+  button.ghost:hover{border-color:var(--cyan-dim);color:var(--ink)}
+  button.danger{color:var(--red)}
+  button.danger:hover{border-color:var(--red);background:rgba(255,93,108,.08)}
+
+  .seg{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden;margin-bottom:14px}
+  .seg button{
+    flex:1;background:var(--panel2);color:var(--ink-dim);border:none;padding:8px 4px;
+    font-family:inherit;font-size:11px;cursor:pointer;transition:.15s;border-right:1px solid var(--line);
+  }
+  .seg button:last-child{border-right:none}
+  .seg button.on{background:var(--cyan);color:#06231f;font-weight:700}
+
+  .hint{color:var(--ink-faint);font-size:10.5px;line-height:1.55;margin-top:8px;padding-left:10px;border-left:1px solid var(--line)}
+  .divider{height:1px;background:var(--line);margin:16px 0}
+  .sec-label{font-size:10px;color:var(--ink-faint);letter-spacing:.15em;margin-bottom:10px}
+
+  /* 중앙 매듭 시각화가 그려지는 캔버스 영역이다. */
+  #stage{position:relative;background:radial-gradient(ellipse at 50% 38%,#0e1622 0%,var(--bg) 72%);min-height:0}
+  #stageCanvas{width:100%;height:100%;display:block}
+  .stage-tag{
+    position:absolute;top:38px;left:16px;color:var(--ink-faint);font-size:9.5px;
+    letter-spacing:.1em;pointer-events:none;z-index:2;
+  }
+  .stage-tag b{color:var(--cyan)}
+  .render-toggle{
+    position:absolute;top:8px;left:16px;z-index:3;width:auto;
+    background:rgba(13,19,28,.82);color:var(--ink-dim);
+    border:1px solid var(--line);border-radius:6px;padding:6px 9px;
+    font-family:inherit;font-size:10.5px;line-height:1;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.15s;
+  }
+  .render-toggle:hover{border-color:var(--cyan-dim);color:var(--ink)}
+  .render-toggle.on{color:#06231f;background:var(--cyan);border-color:var(--cyan)}
+  .anim-toggle{
+    position:absolute;top:8px;left:126px;z-index:3;width:auto;
+    background:rgba(13,19,28,.82);color:var(--ink-dim);
+    border:1px solid var(--line);border-radius:6px;padding:6px 9px;
+    font-family:inherit;font-size:10.5px;line-height:1;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.15s;
+  }
+  .anim-toggle:hover{border-color:var(--cyan-dim);color:var(--ink)}
+  .anim-toggle.on{color:#06231f;background:var(--cyan);border-color:var(--cyan)}
+  .anim-toggle:disabled{opacity:.42;cursor:not-allowed;border-color:var(--line);color:var(--ink-faint);background:rgba(13,19,28,.55)}
+  .legend{
+    position:absolute;bottom:14px;right:16px;left:auto;z-index:2;font-size:9.5px;color:var(--ink-faint);
+    display:flex;flex-direction:row;align-items:center;gap:12px;pointer-events:none;background:rgba(13,19,28,.68);
+    border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:nowrap;
+  }
+  .legend span{display:flex;align-items:center;gap:5px}
+  @media(max-width:720px){
+    .legend{
+      right:10px;left:10px;bottom:10px;
+      justify-content:center;flex-wrap:wrap;gap:8px;
+      white-space:normal;
+    }
+  }
+  .dot{width:8px;height:8px;border-radius:50%}
+  /* K0, |S|, 축약 길이, 검산값 C를 화면 위에 작게 표시하는 창이다. */
+  .sig-overlay{
+    position:absolute;top:14px;right:16px;z-index:2;background:rgba(13,19,28,.85);
+    border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:205px;
+    backdrop-filter:blur(4px);transition:.18s;
+  }
+  .sig-overlay .checksum-head{
+    display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;
+  }
+  .sig-overlay .checksum-toggle{
+    width:18px;height:18px;border:1px solid var(--line);border-radius:4px;
+    background:var(--panel2);color:var(--cyan);font-family:inherit;font-size:13px;
+    line-height:16px;text-align:center;cursor:pointer;padding:0;transition:.18s;
+  }
+  .sig-overlay.open .checksum-toggle{transform:none}
+  .sig-overlay h3{font-size:9px;color:var(--ink-faint);letter-spacing:.12em;margin:0}
+  .sig-overlay .checksum-body{margin-top:8px}
+  .sig-overlay.collapsed{min-width:38px;width:38px;padding:8px}
+  .sig-overlay.collapsed h3,.sig-overlay.collapsed .checksum-body{display:none}
+  .sig-row{display:flex;justify-content:space-between;font-size:10.5px;margin:4px 0}
+  .sig-row span:first-child{color:var(--ink-dim)}
+  .sig-row span:last-child{color:var(--cyan);font-weight:700}
+
+  /* 암호문, S 토큰, 과정 로그처럼 긴 결과를 출력하는 공통 상자이다. */
+  .outbox{
+    width:100%;min-height:74px;max-height:170px;overflow:auto;background:var(--panel2);
+    border:1px solid var(--line);border-radius:4px;padding:9px 10px;color:var(--ink);
+    font-size:11px;white-space:pre-wrap;word-break:break-all;
+  }
+  .outbox.tall{min-height:132px;max-height:230px}
+  .outbox.process{min-height:170px;max-height:280px;line-height:1.55}
+  .kv{display:flex;justify-content:space-between;gap:8px;color:var(--ink-dim);font-size:11px;margin:4px 0}
+  .kv b{color:var(--cyan);font-weight:700;text-align:right}
+  .small{font-size:10.5px;color:var(--ink-faint)}
+  .live{color:var(--amber)}
+  .ok{color:var(--green)}
+  .bad{color:var(--red)}
+
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* 일반 사용자에게는 숨겨 두고, 실험 명령을 입력했을 때만 나타나는 개발자 실험실이다. */
+  .devlab-backdrop{
+    position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
+    background:rgba(3,6,10,.72);backdrop-filter:blur(6px);padding:18px;
+  }
+  .devlab-backdrop.open{display:flex}
+  .devlab-panel{
+    width:min(980px,100%);max-height:min(86vh,760px);overflow:auto;background:var(--panel);
+    border:1px solid var(--cyan-dim);box-shadow:0 18px 70px rgba(0,0,0,.48);
+    border-radius:10px;padding:16px 18px;
+  }
+  .devlab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+  .devlab-head h2{font-size:13px;color:var(--cyan);letter-spacing:.08em;margin-bottom:4px}
+  .devlab-head p{font-size:10.5px;color:var(--ink-faint);line-height:1.55}
+  .devlab-close{width:auto!important;min-width:78px;margin:0!important;padding:7px 10px!important}
+  .devlab-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+  .devlab-grid .field{margin-bottom:0}
+
+  .devlab-check{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:8px 10px;color:var(--ink-dim);font-size:11px;cursor:pointer;user-select:none}
+  .devlab-check input{accent-color:var(--cyan)}
+  @media(max-width:820px){.devlab-grid{grid-template-columns:1fr 1fr}}
+  @media(max-width:520px){.devlab-grid{grid-template-columns:1fr}}
+  .devlab-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+  .devlab-actions button{width:auto!important;min-width:160px;margin-bottom:0!important}
+  .devlab-out{
+    min-height:250px;max-height:420px;overflow:auto;background:var(--panel2);border:1px solid var(--line);
+    border-radius:6px;padding:12px;color:var(--ink);font-size:11px;white-space:pre-wrap;word-break:break-word;
+  }
+  .devlab-warn{color:var(--amber);font-size:10.5px;margin:8px 0 0;line-height:1.5}
+
+</style>
+</head>
+
+<body>
+<!-- 여기서부터 실제 워크벤치 화면을 구성한다. -->
+<div class="app">
+
+  <!-- 왼쪽 열: 평문, 암호문 패킷, S 토큰과 실행 조건을 입력하는 영역 -->
+  <div class="col">
+    <div class="brand">
+      <div class="glyph">◠◡◠ KNOT-SEAL</div>
+      <h1>매듭 암호 워크벤치</h1>
+      <div class="sub">Reidemeister 순서열 암호화 · v4.3 · KICD-VBC-XDL</div>
+    </div>
+
+    <div class="col-body">
+      <div class="seg" id="modeSeg">
+        <button class="on" data-mode="encrypt">암호화</button>
+        <button data-mode="decrypt">복호화</button>
+        <button data-mode="verify">검증</button>
+      </div>
+
+      <div id="encryptBox">
+        <div class="field">
+          <label>원문 텍스트</label>
+          <textarea id="plainText" placeholder="암호화할 텍스트를 입력하세요."></textarea>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label>순서열 길이 |S|</label>
+            <input type="number" id="seqLen" value="128" min="16" max="512" step="1">
+          </div>
+          <div class="field">
+            <label>위치 범위 max_loc</label>
+            <input type="number" id="maxLoc" value="4096" min="2" max="1048576" step="1">
+          </div>
+        </div>
+
+        <button class="act" id="encryptBtn">암호화 실행 + 보고서 갱신</button>
+        <button class="ghost" id="downloadReportBtn">현재 보고서 PNG 저장</button>
+
+        <div class="hint">
+          <b>간단한 비유</b><br>
+          이 암호는 기준 매듭을 여러 번 무작정 꼬아 복잡한 매듭 형태를 만든 뒤,
+          “이 매듭이 어떤 순서와 위치에서 꼬였는가?”를 비밀 열쇠로 사용하는 방식입니다.
+          즉 이 체계에서는 최종 매듭의 모양 자체가 아니라, 그 매듭이
+          <b>꼬이게 된 과정</b>이 핵심 비밀입니다.
+
+          <br><br>
+
+          <b>암호화 알고리즘 원리</b><br>
+          S는 <b>독립적으로 랜덤 생성</b>되며 그 자체가 비밀 키 재료로 사용됩니다.
+          K0도 여러 교차수와 같은 교차수 내 여러 기약매듭 후보에서 무작위 선택됩니다.
+          선택된 K0는 공개 암호문 패킷이 아니라 비밀 S 토큰에 함께 저장됩니다.
+
+          <br><br>
+
+          <b>KICD-VBC-XDL 구조</b><br>
+          KICD는 Reidemeister 순서열 S의 국소적 특징을 읽어 암호화에 필요한 값을 생성하는
+          매듭 기반 digest입니다. VBC는 <b>Variable Block Cipher</b>(가변 블록 암호)의 약자로,
+          AES가 16바이트 고정 블록을 섞는 것과 달리, 이 버전은
+          S+salt+nonce+N으로 자연수 분할과 블록 순열을 재생성해 평문을 가변 블록으로 나눕니다.
+          이후 각 블록에 SubBytes·ShiftRows·MixColumns·AddRoundKey식 혼합을 적용합니다.
+
+          <br><br>
+
+          마지막으로 XDL(<b>Cross-block Diffusion Layer</b>)을 적용해 블록 내부뿐 아니라
+          블록 경계 밖까지 변화가 퍼지도록 전역 확산을 추가합니다.
+          분할표와 순열표는 암호문 패킷에 직접 저장하지 않고,
+          복호화할 때 S+salt+nonce+N으로 다시 생성합니다.
+        </div>
+      </div>
+
+      <div id="decryptBox" style="display:none">
+        <div class="field">
+          <label>암호문 패킷</label>
+          <textarea id="decPacket" placeholder="암호문 패킷을 붙여넣으세요."></textarea>
+        </div>
+        <div class="field">
+          <label>비밀 S 토큰</label>
+          <textarea id="decToken" placeholder="S 토큰을 붙여넣으세요."></textarea>
+        </div>
+        <button class="act" id="decryptBtn">복호화 실행</button>
+      </div>
+
+      <div id="verifyBox" style="display:none">
+        <div class="field">
+          <label>비밀 S 토큰</label>
+          <textarea id="verToken" placeholder="S 토큰을 붙여넣으세요."></textarea>
+        </div>
+        <div class="field">
+          <label>기대 검산값 C</label>
+          <input type="text" id="expectedC" placeholder="비교할 C를 입력하세요.">
+        </div>
+        <button class="act" id="verifyBtn">로컬 검증 실행 + 보고서 갱신</button>
+        <button class="ghost" id="downloadReportBtn2">현재 보고서 PNG 저장</button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="sec-label">순서열 요약</div>
+      <div class="outbox" id="seqSummary">아직 생성된 순서열이 없습니다.</div>
+    </div>
+  </div>
+
+  <!-- 중앙 열: 기준 매듭 K0와 변형된 매듭 S(K0)를 시각화하는 영역 -->
+  <div id="stage">
+    <canvas id="stageCanvas"></canvas>
+    <div class="stage-tag">매듭 시각화 · <b>K0 / 변형 위치 / S(K0)</b> · 드래그 회전 / 휠 확대 / 더블클릭 초기화</div>
+    <button class="render-toggle on" id="knotVisibilityBtn" type="button" title="중앙 화면의 모든 매듭 그림을 보이거나 숨깁니다.">매듭 보이기</button>
+    <button class="anim-toggle" id="knotAnimationBtn" type="button" title="현재 매듭 변형 과정을 재생합니다." disabled>애니메이션 재생</button>
+    <div class="sig-overlay open" id="checksumOverlay">
+      <div class="checksum-head" id="checksumHead" title="로컬 검산값 창 열기/닫기">
+        <button class="checksum-toggle" id="checksumToggle" type="button">&gt;</button>
+        <h3>로컬 검산값</h3>
+      </div>
+      <div class="checksum-body">
+        <div class="sig-row"><span>K0</span><span id="sgBase">—</span></div>
+        <div class="sig-row"><span>|S|</span><span id="sgLen">—</span></div>
+        <div class="sig-row"><span>축약</span><span id="sgReduced">—</span></div>
+        <div class="sig-row"><span>C</span><span id="sgC">—</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--red)"></span>RⅠ 적용 위치</span>
+      <span><span class="dot" style="background:var(--green)"></span>RⅡ 적용 위치</span>
+      <span><span class="dot" style="background:var(--blue)"></span>RⅢ 적용 위치</span>
+    </div>
+  </div>
+
+  <!-- 오른쪽 열: 암호화 과정, S 토큰, 암호문 패킷, 검산값을 출력하는 영역 -->
+  <div class="col right">
+    <div class="col-head"><span class="idx">02</span><h2 id="rightTitle">암호화 출력</h2></div>
+    <div class="col-body">
+
+      <div id="sectionProcess">
+        <div class="sec-label">암호화/복호화 과정 · XDL 포함</div>
+        <div class="outbox tall process" id="processBox">아직 실행된 과정이 없습니다.</div>
+        <button class="ghost" id="copyProcessBtn">과정 로그 복사</button>
+      </div>
+
+
+      <div id="sectionToken">
+        <div class="divider"></div>
+        <div class="sec-label">비밀 S 토큰</div>
+        <div class="outbox" id="secretToken">—</div>
+        <button class="ghost" id="copyTokenBtn">S 토큰 복사</button>
+      </div>
+
+      <div id="sectionPacket">
+        <div class="divider"></div>
+        <div class="sec-label">암호문 패킷</div>
+        <div class="outbox tall" id="cipherPacket">—</div>
+        <button class="ghost" id="copyPacketBtn">암호문 복사</button>
+      </div>
+
+      <div id="sectionChecksum">
+        <div class="divider"></div>
+        <div class="sec-label" id="checksumLabel">로컬 검산값 C</div>
+        <div class="outbox" id="checksumBox">—</div>
+        <button class="ghost" id="copyCBtn">C 복사</button>
+      </div>
+
+      <div id="sectionSeq">
+        <div class="divider"></div>
+        <div class="sec-label" id="seqLabel">암호화에 사용된 Reidemeister 순서열 S</div>
+        <div class="outbox tall" id="seqSymbols">아직 생성된 순서열이 없습니다.</div>
+        <button class="ghost" id="copySeqBtn">간략 순서열 복사</button>
+      </div>
+
+    </div>
+  </div>
+
+</div>
+
+
+<!-- 숨겨진 개발자 실험실: 눈사태 효과, 충돌, 특징 행렬을 확인한다. -->
+<div class="devlab-backdrop" id="devLab" aria-hidden="true">
+  <div class="devlab-panel">
+    <div class="devlab-head">
+      <div>
+        <h2>KICD DEV LAB · HIDDEN</h2>
+        <p>암호화 입력창에 <b>/devtestKICD</b>를 정확히 입력했을 때만 열리는 개발자용 실험실입니다. 일반 암호화 흐름에서는 노출되지 않습니다.</p>
+      </div>
+      <button class="ghost devlab-close" id="devLabClose" type="button">닫기</button>
+    </div>
+
+    <div class="devlab-grid">
+      <div class="field">
+        <label>반복 횟수</label>
+        <input type="number" id="devIter" value="32" min="8" max="1000" step="1">
+      </div>
+      <div class="field">
+        <label>순서열 길이</label>
+        <input type="number" id="devLen" value="128" min="16" max="512" step="1">
+      </div>
+      <div class="field">
+        <label>위치 범위 max_loc</label>
+        <input type="number" id="devMaxLoc" value="4096" min="2" max="1048576" step="1">
+      </div>
+      <div class="field">
+        <label>기준 매듭</label>
+        <select id="devBaseMode">
+          <option value="random">무작위 K0</option>
+          <option value="3_1">3_1</option>
+          <option value="5_2">5_2</option>
+          <option value="8_6">8_6</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>실험 과정 표시</label>
+        <label class="devlab-check"><input type="checkbox" id="devShowProcess"> 과정 로그 켜기</label>
+      </div>
+    </div>
+
+    <div class="devlab-actions">
+      <button class="act" id="devRunAvalanche" type="button">눈사태/충돌 테스트</button>
+      <button class="ghost" id="devRunVector" type="button">단일 벡터 보기</button>
+      <button class="ghost danger" id="devClearOut" type="button">출력 지우기</button>
+    </div>
+
+    <div class="devlab-out" id="devLabOut">대기 중. 테스트를 실행하면 평균 해밍거리, 완전 충돌 횟수, 변형별 민감도가 표시됩니다. 과정 로그는 위 토글로 켜고 끌 수 있습니다.</div>
+    <div class="devlab-warn">주의: 이 실험실은 KICD의 경험적 품질을 보는 도구입니다. 통과 결과가 곧 암호학적 안전성 증명을 의미하지는 않습니다.</div>
+  </div>
+</div>
+
+<script>
+/* 여기서부터 실제 데이터 처리, 암호화·복호화, 매듭 시각화 로직이 시작된다. */
+/* ============================================================
+   0. bytes / base64url / hash utilities
+============================================================ */
+
+/* 프로그램 버전과 전역 실행 상태이다. 각 모드의 S, K0, 검산값, 렌더링 결과를 보관한다. */
+const VERSION = "KNOT-TEXT-SEAL-HTML-v4.3-OPT-KICD-VBC-XDL";
+// v4.3 note: Python refined core port + /knottest random unknot visualization + length-preserved animation rendering.
+let currentS = [];
+let currentWork = [];
+let currentC = "";
+let currentReportReady = false;
+let currentView = "encrypt";
+let currentViewStatus = "";
+let currentBaseId = null;
+let modeState = {encrypt:null, decrypt:null, verify:null};
+let redrawPending = false;
+let knotRenderMode = "obfuscated"; // visual renderer fixed to obfuscated
+let showKnots = true;
+let knotAnimation = null;
+const KNOT_ANIM_MAX_FRAMES = 28;
+const KNOT_ANIM_FRAME_MS = 120;
+const KNOT_VISUAL_SAMPLES = 1600;
+
+/* 렌더링 최적화:
+   암호화/복호화/검증 실행 시 계산한 매듭 곡선을 모드별 state에 캐싱한다.
+   드래그 회전 중에는 곡선을 새로 계산하지 않고, 이미 계산된 3D 좌표를 다른 시점으로만 재투영한다.
+*/
+
+/* 중앙 매듭 시각화 조작 상태
+   - 마우스/터치 드래그: 회전
+   - 휠: 확대/축소
+   - 더블클릭: 기본 시점 복원
+*/
+let viewRotX = 0.45;
+let viewRotY = 0.62;
+let viewZoom = 1.0;
+let viewDragging = false;
+let viewLastX = 0;
+let viewLastY = 0;
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/* 여러 개의 바이트 배열을 순서대로 이어 붙인다. salt, nonce, 암호문 등을 하나의 패킷으로 묶을 때 사용한다. */
+function concatBytes(...arrays){
+  let total = arrays.reduce((s,a)=>s+a.length,0);
+  let out = new Uint8Array(total);
+  let offset = 0;
+  for(const a of arrays){ out.set(a, offset); offset += a.length; }
+  return out;
+}
+
+/* 바이트 배열을 사람이 읽을 수 있는 16진수 문자열로 바꾼다. */
+function bytesToHex(bytes){
+  return [...bytes].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+/* 16진수 문자열을 다시 실제 계산에 사용할 바이트 배열로 복원한다. */
+function hexToBytes(hex){
+  const arr = new Uint8Array(hex.length/2);
+  for(let i=0;i<arr.length;i++) arr[i] = parseInt(hex.slice(2*i,2*i+2),16);
+  return arr;
+}
+
+/* 바이트 배열을 URL이나 텍스트 입력창에 안전하게 넣을 수 있는 base64url 문자열로 변환한다. */
+function b64urlEncode(bytes){
+  let bin = "";
+  for(const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+
+/* base64url 문자열을 원래 바이트 배열로 되돌린다. */
+function b64urlDecode(str){
+  str = str.replace(/-/g,"+").replace(/_/g,"/");
+  while(str.length % 4) str += "=";
+  const bin = atob(str);
+  const out = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/* ============================================================
+   0-1. cipher packet codec
+   ─────────────────────────────────────────────────────────────
+   v4.3 cipher packet:
+     <base64url(binary)> with a length-seeded distributed marker
+
+   visible token rule:
+     The marker letters K/I/C/D are inserted at four pseudo-random
+     positions derived from the original base64url payload length.
+     The full output still looks like a base64-style ciphertext string.
+
+   The marker letters are inserted into the displayed ciphertext and
+   removed again before base64url decoding. They are not part of the
+   binary payload; they are a format marker hidden by length-seeded spacing.
+
+   binary layout after marker removal:
+     magic    4 bytes  "KSP4"
+     version  1 byte   0x01
+     clen     4 bytes  ciphertext_and_tag length, big-endian
+     salt     16 bytes public KDF salt
+     nonce    12 bytes public KICD-VBC nonce
+     cipher   clen bytes KICD-VBC ciphertext || KICD tag
+
+   alg/version strings are no longer exposed as JSON metadata.
+   Compatibility is enforced by fixed AAD inside the code.
+============================================================ */
+/* 암호문 패킷의 magic, version, salt·nonce 길이와 과거 버전 호환 정보를 정의한다. */
+const OPAQUE_PACKET_LEGACY_PREFIX = "KICD4.";
+const OPAQUE_PACKET_MARKER = "KICD";
+const OPAQUE_PACKET_LEGACY_MARKER = "KICD4";
+const OPAQUE_PACKET_LEGACY_MARKER_POSITIONS = [0, 4, 8, 12, 16]; // legacy: 1,5,9,13,17번째 문자
+const OPAQUE_PACKET_MAGIC = "KVB1";
+const OPAQUE_PACKET_VERSION = 1;
+const OPAQUE_SALT_LEN = 16;
+const OPAQUE_NONCE_LEN = 12;
+const OPAQUE_MASK_SALT_LEN = 4;
+
+/* Length-seeded distributed marker:
+   marker letters K/I/C/D are inserted at 4 pseudo-random positions derived
+   only from the payload length. The decoder can reproduce the positions from
+   finalLength - 4 before base64url decoding. */
+/* 암호문 길이에서 결정론적으로 네 위치를 뽑는다. 이 위치에 K, I, C, D를 분산 삽입하여 패킷 형식을 표시한다. */
+function markerPositionsForPayloadLength(payloadLength){
+  const finalLength = payloadLength + OPAQUE_PACKET_MARKER.length;
+  if(finalLength <= OPAQUE_PACKET_MARKER.length) return [...Array(OPAQUE_PACKET_MARKER.length).keys()];
+  let x = ((payloadLength >>> 0) ^ 0x9E3779B9) >>> 0;
+  const positions = [];
+  const used = new Set();
+  let guard = 0;
+  while(positions.length < OPAQUE_PACKET_MARKER.length && guard < 4096){
+    // xorshift32, deterministic and dependency-free
+    x ^= (x << 13) >>> 0;
+    x ^= x >>> 17;
+    x ^= (x << 5) >>> 0;
+    x >>>= 0;
+    const pos = x % finalLength;
+    if(!used.has(pos)){
+      used.add(pos);
+      positions.push(pos);
+    }
+    guard++;
+  }
+  for(let pos=0; positions.length<OPAQUE_PACKET_MARKER.length && pos<finalLength; pos++){
+    if(!used.has(pos)){
+      used.add(pos);
+      positions.push(pos);
+    }
+  }
+  return positions.sort((a,b)=>a-b);
+}
+
+/* 패킷 버전과 알고리즘 이름을 AAD로 고정한다. 암호화와 복호화가 같은 형식을 사용했는지 확인하는 기준이 된다. */
+function fixedPacketAadBytes(){
+  return enc.encode("KNOT-TEXT-SEAL|v4.3-KICD|KICD-VBC-XDL|LENGTH-MARKER-PACKET-v1");
+}
+
+/* 패킷 바이트와 마스크 스트림을 XOR한다. 같은 마스크를 다시 XOR하면 원래 값이 복원된다. */
+function packetXorBytes(a, b){
+  const out = new Uint8Array(a.length);
+  for(let i=0; i<a.length; i++) out[i] = a[i] ^ b[i % b.length];
+  return out;
+}
+
+/* 짧은 mask salt로부터 패킷 길이만큼의 의사난수 마스크 스트림을 만든다. */
+function packetMaskStream(maskSalt, byteLength){
+  const out = new Uint8Array(byteLength);
+  let x = 0xA341316C >>> 0;
+  let y = 0xC8013EA4 >>> 0;
+  let z = 0xAD90777D >>> 0;
+  let w = 0x7E95761E >>> 0;
+  const tag = enc.encode("KICD-VBC-PACKET-STEALTH-MASK-v2");
+  for(let i=0;i<maskSalt.length;i++){
+    const b = maskSalt[i];
+    x = (x ^ ((b + 0x9E + i) * 2654435761)) >>> 0;
+    y = (y + ((b ^ 0xA5) * 1597334677)) >>> 0;
+    z = (z ^ ((b + 17) << ((i % 4)*8))) >>> 0;
+    w = (w + x + y + z + b + i) >>> 0;
+  }
+  for(let i=0;i<tag.length;i++){
+    const b = tag[i];
+    x = (x + b + ((x << 7) >>> 0)) >>> 0;
+    y ^= (b * 2246822519) >>> 0;
+    z = (z + y + i) >>> 0;
+    w ^= z >>> ((i % 5) + 1);
+  }
+  /* 내부 128비트 상태를 한 단계 갱신하여 다음 32비트 마스크 값을 만든다. */
+  function next32(){
+    const t = (x ^ ((x << 11) >>> 0)) >>> 0;
+    x = y; y = z; z = w;
+    w = (w ^ (w >>> 19) ^ t ^ (t >>> 8)) >>> 0;
+    w = (w + 0x9E3779B9) >>> 0;
+    return w >>> 0;
+  }
+  let o = 0;
+  while(o < byteLength){
+    const v = next32();
+    out[o++] = v & 255;
+    if(o < byteLength) out[o++] = (v >>> 8) & 255;
+    if(o < byteLength) out[o++] = (v >>> 16) & 255;
+    if(o < byteLength) out[o++] = (v >>> 24) & 255;
+  }
+  return out;
+}
+
+/* 패킷의 magic, 길이, salt 등이 겉으로 바로 보이지 않도록 무작위 salt와 마스크 스트림으로 가린다. */
+function maskOpaqueRawPacket(raw){
+  const maskSalt = crypto.getRandomValues(new Uint8Array(OPAQUE_MASK_SALT_LEN));
+  const masked = packetXorBytes(raw, packetMaskStream(maskSalt, raw.length));
+  return concatBytes(maskSalt, masked);
+}
+
+/* 입력 패킷이 가려진 형식이면 마스크를 해제하고, 이미 평문 바이너리 형식이면 그대로 사용한다. */
+function unmaskOpaqueRawPacketIfNeeded(raw){
+  if(raw.length >= 4 && dec.decode(raw.slice(0,4)) === OPAQUE_PACKET_MAGIC) return raw;
+  if(raw.length < OPAQUE_MASK_SALT_LEN + 4) return raw;
+  const maskSalt = raw.slice(0, OPAQUE_MASK_SALT_LEN);
+  const masked = raw.slice(OPAQUE_MASK_SALT_LEN);
+  const unmasked = packetXorBytes(masked, packetMaskStream(maskSalt, masked.length));
+  if(unmasked.length >= 4 && dec.decode(unmasked.slice(0,4)) === OPAQUE_PACKET_MAGIC) return unmasked;
+  return raw;
+}
+
+/* 4바이트 big-endian 값을 자바스크립트 정수로 읽는다. */
+function u32beToNumber(bytes, offset=0){
+  return ((bytes[offset] << 24) >>> 0) + (bytes[offset+1] << 16) + (bytes[offset+2] << 8) + bytes[offset+3];
+}
+
+/* base64url 문자열의 정해진 위치에 KICD 글자를 분산 삽입한다. 실제 바이너리 내용에는 포함되지 않는 표시용 마커이다. */
+function encodeSpacedMarkerPacket(payload){
+  const positions = markerPositionsForPayloadLength(payload.length);
+  const markerSet = new Set(positions);
+  let payloadIndex = 0;
+  let markerIndex = 0;
+  let out = "";
+  const finalLength = payload.length + OPAQUE_PACKET_MARKER.length;
+  for(let i = 0; i < finalLength; i++){
+    if(markerSet.has(i)){
+      out += OPAQUE_PACKET_MARKER[markerIndex++];
+    }else{
+      out += payload[payloadIndex++];
+    }
+  }
+  return out;
+}
+
+/* 현재 버전의 분산 KICD 마커가 올바르게 들어 있는지 검사하고, 맞으면 마커를 제거한다. */
+function tryRemoveSpacedMarkerPacket(token){
+  const payloadLength = token.length - OPAQUE_PACKET_MARKER.length;
+  if(payloadLength <= 0) return null;
+  const positions = markerPositionsForPayloadLength(payloadLength);
+  for(let i = 0; i < OPAQUE_PACKET_MARKER.length; i++){
+    if(token[positions[i]] !== OPAQUE_PACKET_MARKER[i]) return null;
+  }
+  const markerSet = new Set(positions);
+  let payload = "";
+  for(let i = 0; i < token.length; i++){
+    if(!markerSet.has(i)) payload += token[i];
+  }
+  return payload;
+}
+
+/* 이전 버전에서 고정 위치에 삽입했던 KICD4 마커를 제거하기 위한 하위 호환 함수이다. */
+function tryRemoveLegacyFixedMarkerPacket(token){
+  if(token.length <= OPAQUE_PACKET_LEGACY_MARKER_POSITIONS[OPAQUE_PACKET_LEGACY_MARKER_POSITIONS.length - 1]){
+    return null;
+  }
+  for(let i = 0; i < OPAQUE_PACKET_LEGACY_MARKER.length; i++){
+    if(token[OPAQUE_PACKET_LEGACY_MARKER_POSITIONS[i]] !== OPAQUE_PACKET_LEGACY_MARKER[i]) return null;
+  }
+  const markerSet = new Set(OPAQUE_PACKET_LEGACY_MARKER_POSITIONS);
+  let payload = "";
+  for(let i = 0; i < token.length; i++){
+    if(!markerSet.has(i)) payload += token[i];
+  }
+  return payload;
+}
+
+/* 마스크를 해제한 바이너리 패킷을 magic, version, salt, nonce, 암호문으로 분리한다. */
+function decodeOpaqueRaw(raw){
+  raw = unmaskOpaqueRawPacketIfNeeded(raw);
+  if(raw.length < 4 + 1 + 4 + OPAQUE_SALT_LEN + OPAQUE_NONCE_LEN){
+    throw new Error("암호문 패킷 길이가 너무 짧습니다.");
+  }
+  const magic = dec.decode(raw.slice(0,4));
+  if(magic !== OPAQUE_PACKET_MAGIC) throw new Error("지원하지 않는 암호문 패킷 형식입니다.");
+  const version = raw[4];
+  if(version !== OPAQUE_PACKET_VERSION) throw new Error("지원하지 않는 암호문 패킷 버전입니다.");
+  const clen = u32beToNumber(raw, 5);
+  const saltStart = 9;
+  const nonceStart = saltStart + OPAQUE_SALT_LEN;
+  const cipherStart = nonceStart + OPAQUE_NONCE_LEN;
+  if(raw.length !== cipherStart + clen) throw new Error("암호문 패킷 길이가 맞지 않습니다.");
+  return {
+    salt: raw.slice(saltStart, nonceStart),
+    nonce: raw.slice(nonceStart, cipherStart),
+    cipher: raw.slice(cipherStart),
+    aadBytes: fixedPacketAadBytes(),
+    format: "length-seeded-marker"
+  };
+}
+
+/* salt, nonce, 암호문과 태그를 하나의 바이너리 패킷으로 묶고, 마스킹과 분산 마커를 적용하여 출력 문자열을 만든다. */
+function encodeOpaquePacket(salt, nonce, cipherBytes){
+  const body = concatBytes(
+    enc.encode(OPAQUE_PACKET_MAGIC),
+    new Uint8Array([OPAQUE_PACKET_VERSION]),
+    u32be(cipherBytes.length),
+    salt,
+    nonce,
+    cipherBytes
+  );
+  const stealthed = maskOpaqueRawPacket(body);
+  return encodeSpacedMarkerPacket(b64urlEncode(stealthed));
+}
+
+/* 현재 패킷 형식을 먼저 시도하고, 실패하면 과거 버전 형식까지 순서대로 해석한다. */
+function parseOpaquePacket(packetToken){
+  const token = packetToken.trim();
+
+  // Current format: K/I/C/D inserted at length-seeded pseudo-random positions.
+  const spacedPayload = tryRemoveSpacedMarkerPacket(token);
+  if(spacedPayload !== null){
+    try{
+      return decodeOpaqueRaw(b64urlDecode(spacedPayload));
+    }catch(e){
+      // If the visible spacing accidentally matches but the binary payload is not ours,
+      // fall through to legacy parsers below.
+    }
+  }
+
+  // Legacy fallback: previous fixed-spacing K/I/C/D/4 marker.
+  const legacyFixedPayload = tryRemoveLegacyFixedMarkerPacket(token);
+  if(legacyFixedPayload !== null){
+    try{
+      return decodeOpaqueRaw(b64urlDecode(legacyFixedPayload));
+    }catch(e){
+      // fall through to older legacy parsers
+    }
+  }
+
+  // Legacy fallback: immediately preceding cipher packet format, KICD4.<base64url(binary)>.
+  if(token.startsWith(OPAQUE_PACKET_LEGACY_PREFIX)){
+    return decodeOpaqueRaw(b64urlDecode(token.slice(OPAQUE_PACKET_LEGACY_PREFIX.length)));
+  }
+
+  // Legacy fallback: older v4.1 JSON packet. New encryption never emits this.
+  const packet = JSON.parse(dec.decode(b64urlDecode(token)));
+  if(!packet.header || packet.header.version !== VERSION){
+    throw new Error("이 v4.3 KICD-VBC HTML 버전에서 생성한 암호문만 복호화할 수 있습니다.");
+  }
+  return {
+    salt: b64urlDecode(packet.salt),
+    nonce: b64urlDecode(packet.nonce),
+    cipher: b64urlDecode(packet.ciphertext_and_tag),
+    aadBytes: enc.encode(stableStringify(packet.header)),
+    format: "legacy-json"
+  };
+}
+
+/* 객체의 키 순서를 항상 일정하게 정렬하여 문자열화한다. 같은 데이터가 환경에 따라 다르게 직렬화되는 문제를 막는다. */
+function stableStringify(obj){
+  if(obj === null || typeof obj !== "object") return JSON.stringify(obj);
+  if(Array.isArray(obj)) return "[" + obj.map(stableStringify).join(",") + "]";
+  const keys = Object.keys(obj).sort();
+  return "{" + keys.map(k => JSON.stringify(k) + ":" + stableStringify(obj[k])).join(",") + "}";
+}
+
+/* 정수를 2바이트 big-endian 형식으로 저장한다. */
+function u16be(n){
+  return new Uint8Array([(n>>>8)&255, n&255]);
+}
+
+/* 정수를 4바이트 big-endian 형식으로 저장한다. */
+function u32be(n){
+  return new Uint8Array([(n>>>24)&255, (n>>>16)&255, (n>>>8)&255, n&255]);
+}
+
+/* 바이트 배열의 특정 위치에서 4바이트 정수를 읽는다. */
+function readU32be(bytes, offset=0){
+  return ((((bytes[offset] << 24) >>> 0) ^ (bytes[offset+1] << 16) ^ (bytes[offset+2] << 8) ^ bytes[offset+3]) >>> 0);
+}
+
+/* 암호학적 난수에서 0 이상 bound 미만의 정수를 편향 없이 뽑는다. 단순 나머지 연산의 modular bias를 거부 표본추출로 제거한다. */
+function uniformBounded(bound){
+  if(!Number.isInteger(bound) || bound <= 0) throw new Error("bound must be positive");
+  const limit = 0x100000000 - (0x100000000 % bound);
+  const buf = new Uint32Array(1);
+  while(true){
+    crypto.getRandomValues(buf);
+    const x = buf[0] >>> 0;
+    if(x < limit) return x % bound;
+  }
+}
+
+/* KICD에서 만든 바이트 스트림을 읽어 0 이상 bound 미만의 정수를 편향 없이 얻는다. */
+function boundedFromStream(stream, cursor, bound){
+  if(!Number.isInteger(bound) || bound <= 0) throw new Error("bound must be positive");
+  const limit = 0x100000000 - (0x100000000 % bound);
+  const n = stream.length;
+  if(n >= 4){
+    for(let tries=0; tries<Math.max(1, Math.floor(n / 4)); tries++){
+      const o = cursor % (n - 3);
+      const x = readU32be(stream, o);
+      cursor += 4;
+      if(x < limit) return [x % bound, cursor];
+    }
+  }
+  let seed = (0x9E3779B9 ^ cursor ^ n) >>> 0;
+  for(let i=0; i<Math.min(64, n); i++){
+    seed = Math.imul((seed ^ stream[i]) >>> 0, 2654435761) >>> 0;
+  }
+  while(true){
+    seed ^= (seed << 13) >>> 0;
+    seed ^= seed >>> 17;
+    seed ^= (seed << 5) >>> 0;
+    seed >>>= 0;
+    cursor += 4;
+    if(seed < limit) return [seed % bound, cursor];
+  }
+}
+
+/* ============================================================
+   1. Reidemeister sequence
+   ─────────────────────────────────────────────────────────────
+   v3 핵심 변경: S를 seed의 파생물이 아니라 독립적인 비밀로 생성.
+   각 이동을 3바이트 packed 형식으로 직렬화하여 토큰을 컴팩트하게 유지.
+
+   패킹 형식 (move당 3바이트):
+     byte 0: [T(2비트) | D(1비트) | L 상위 5비트]
+     byte 1: L 중간 8비트
+     byte 2: L 하위 8비트
+   → L은 최대 21비트(0~2097151)까지 표현 가능.
+   → |S|=128이면 토큰 원본 크기 = 8(헤더) + 128×3 = 392바이트
+     base64url 길이 ≈ 524자 (실용적 범위)
+============================================================ */
+
+/* 순서열 길이와 위치 범위가 코드에서 처리 가능한 범위인지 먼저 검사한다. */
+function validateLength(length, maxLoc){
+  if(!Number.isInteger(length) || length < 16) throw new Error("순서열 길이는 최소 16 이상이어야 합니다.");
+  if(!Number.isInteger(maxLoc) || maxLoc < 2) throw new Error("max_loc은 2 이상이어야 합니다.");
+  if(length > 512) throw new Error("브라우저 시연용으로 순서열 길이는 512 이하로 제한했습니다.");
+  if(maxLoc > (1 << 21)) throw new Error("max_loc은 2097152 이하여야 합니다.");
+}
+
+/* S를 직접 랜덤 생성 — seed 없음, S 자체가 비밀
+   v4.3 조정:
+   - RⅠ, RⅡ, RⅢ 세 변형을 동일한 확률로 샘플링한다.
+   - 일정 비율로 즉시 상쇄되는 역변환 쌍 Rᵢ · Rᵢ⁻¹을 삽입한다.
+     이 쌍은 위상적으로는 의미 없는 왕복 이동이지만, S 토큰과 KICD 키 재료에는 그대로 포함된다. */
+/* 하나의 라이데마이스터 변형을 무작위로 생성한다. 각 항은 종류 T, 방향 D, 적용 위치 L을 가진다. */
+function randomMove(maxLoc, equalTypeProbability=true){
+  if(equalTypeProbability){
+    return {
+      T: uniformBounded(3) + 1,
+      D: uniformBounded(2) ? 1 : -1,
+      L: uniformBounded(maxLoc)
+    };
+  }
+  const roll = uniformBounded(100);
+  return {
+    T: roll < 55 ? 1 : (roll < 80 ? 2 : 3),
+    D: uniformBounded(2) ? 1 : -1,
+    L: uniformBounded(maxLoc)
+  };
+}
+
+/* 과거 테스트 벡터와의 호환을 위해 5바이트를 하나의 변형 T, D, L로 바꾼다. 현재 새 순서열 생성에는 사용하지 않는다. */
+function randomMoveFromBytes(b0, b1, b2, b3, b4, maxLoc, equalTypeProbability=true){
+  // Legacy adapter kept only for old test vectors; new generation uses randomMove().
+  const T = equalTypeProbability ? ((b0 % 3) + 1) : ((b0 % 100) < 55 ? 1 : ((b0 % 100) < 80 ? 2 : 3));
+  const D = (b1 & 1) ? 1 : -1;
+  const locRaw = ((b2 & 0x1F) << 16) | (b3 << 8) | b4;
+  const L = locRaw % maxLoc;
+  return {T, D, L};
+}
+
+/* 길이만큼 라이데마이스터 변형을 생성한다. 일부 구간에는 변형과 역변형 쌍을 넣어 최종 위상은 유지하면서 경로 S의 복잡성을 높인다. */
+function generateSequence(length, maxLoc, equalTypeProbability=true){
+  validateLength(length, maxLoc);
+  const S = [];
+  while(S.length < length){
+    const move = randomMove(maxLoc, equalTypeProbability);
+    // About 22% intentionally canceling Reidemeister round-trips for obfuscation.
+    if(S.length + 1 < length && uniformBounded(100) < 22){
+      S.push(move, inverseMove(move));
+    }else{
+      S.push(move);
+    }
+  }
+  return S.slice(0, length);
+}
+
+/* ============================================================
+   1-0. S token codec
+   ─────────────────────────────────────────────────────────────
+   비밀 S 토큰도 겉보기 랜덤 문자열처럼 보이도록 처리한다.
+   내부 clear token은 기존 RSD3 포맷을 유지하되, 출력 직전 4바이트 salt로
+   생성한 의사난수 mask stream과 XOR하여 RSD3/baseId/length가 직접 보이지
+   않게 한다. 이후 암호문 패킷과 같은 K/I/C/D 길이 기반 분산 마커를 적용한다.
+
+   new token:
+     visible = length-seeded-marker( base64url( maskSalt(4) || (RSD3... XOR stream) ) )
+
+   old token fallback:
+     base64url(RSD3 || baseId || length || packedS)
+============================================================ */
+/* S 토큰의 겉모양을 마스킹할 때 사용하는 공개 salt의 길이이다. */
+const S_TOKEN_MASK_SALT_LEN = 4;
+
+/* 짧은 바이트열을 32비트 초기 상태로 접어 넣는다. S 토큰 마스크 스트림의 출발값을 만들 때 사용한다. */
+function seed32FromBytes(bytes, labelConst=0xA5C3E2D1){
+  let x = labelConst >>> 0;
+  for(let i=0; i<bytes.length; i++){
+    x ^= ((bytes[i] + 1) * 2654435761) >>> 0;
+    x = Math.imul(x ^ (x >>> 16), 2246822519) >>> 0;
+    x = Math.imul(x ^ (x >>> 13), 3266489917) >>> 0;
+  }
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+/* 32비트 내부 상태를 xorshift 규칙으로 한 단계 갱신한다. 여기서는 토큰 외형 마스킹용이며 핵심 암호 키스케줄은 아니다. */
+function nextXorShift32(x){
+  x >>>= 0;
+  x ^= (x << 13) >>> 0;
+  x ^= x >>> 17;
+  x ^= (x << 5) >>> 0;
+  return x >>> 0;
+}
+
+/* S 토큰의 길이만큼 마스크 스트림을 생성한다. 토큰 내부의 RSD3 헤더와 baseId가 그대로 노출되지 않게 한다. */
+function sTokenMaskStream(maskSalt, length){
+  let x = seed32FromBytes(maskSalt, 0x52A7C19D);
+  const out = new Uint8Array(length);
+  for(let i=0; i<length; i++){
+    if((i & 3) === 0) x = nextXorShift32((x + Math.imul(i + 1, 0x9E3779B1)) >>> 0);
+    const shift = (i & 3) * 8;
+    out[i] = ((x >>> shift) ^ ((i * 73 + 41) & 255)) & 255;
+  }
+  return out;
+}
+
+/* 두 바이트열을 같은 위치끼리 XOR한다. 코드에서 마스킹, 키 결합, Feistel 확산에 반복적으로 사용된다. */
+function xorBytes(a, b){
+  const out = new Uint8Array(a.length);
+  for(let i=0; i<a.length; i++) out[i] = a[i] ^ b[i % b.length];
+  return out;
+}
+
+/* 직렬화된 S 토큰에 무작위 salt 기반 마스크를 씌워 겉보기에는 랜덤 문자열처럼 만든다. */
+function maskSequenceTokenRaw(clearRaw){
+  const salt = crypto.getRandomValues(new Uint8Array(S_TOKEN_MASK_SALT_LEN));
+  const stream = sTokenMaskStream(salt, clearRaw.length);
+  const masked = xorBytes(clearRaw, stream);
+  return concatBytes(salt, masked);
+}
+
+/* S 토큰 앞의 salt로 같은 마스크 스트림을 재생성하여 내부 RSD3 데이터를 복원한다. */
+function unmaskSequenceTokenRaw(raw){
+  if(raw.length <= S_TOKEN_MASK_SALT_LEN) throw new Error("S 토큰 길이가 너무 짧습니다.");
+  const salt = raw.slice(0, S_TOKEN_MASK_SALT_LEN);
+  const masked = raw.slice(S_TOKEN_MASK_SALT_LEN);
+  const stream = sTokenMaskStream(salt, masked.length);
+  return xorBytes(masked, stream);
+}
+
+/* 현재 형식과 과거 형식에서 가능한 payload 후보를 모두 만든다. 버전이 달라도 토큰을 최대한 복원하기 위한 처리이다. */
+function visibleTokenPayloadCandidates(token){
+  const t = token.trim();
+  const out = [];
+  const spaced = tryRemoveSpacedMarkerPacket(t);
+  if(spaced !== null) out.push(spaced);
+  const fixed = tryRemoveLegacyFixedMarkerPacket(t);
+  if(fixed !== null) out.push(fixed);
+  if(t.startsWith(OPAQUE_PACKET_LEGACY_PREFIX)) out.push(t.slice(OPAQUE_PACKET_LEGACY_PREFIX.length));
+  out.push(t);
+  return [...new Set(out)];
+}
+
+/* S → 컴팩트 바이너리 (3바이트/move) */
+/* 기준 매듭 번호와 순서열 S를 압축 바이너리로 직렬화한다. 각 변형 T, D, L을 정확히 3바이트에 저장한다. */
+function packSequence(S, baseId){
+  const baseIdx = KNOT_PRESETS.findIndex(k => k.id === baseId);
+  if(baseIdx < 0) throw new Error("알 수 없는 기준 매듭 baseId입니다.");
+  if(S.length > 0xFFFF) throw new Error("S 토큰 길이가 u16 범위를 초과했습니다.");
+  const header = concatBytes(
+    enc.encode("RSD3"),
+    new Uint8Array([baseIdx]),
+    u16be(S.length)
+  );
+  const body = new Uint8Array(S.length * 3);
+  for(let i = 0; i < S.length; i++){
+    const m = S[i];
+    if(!Number.isInteger(m.T) || m.T < 1 || m.T > 3) throw new Error("Reidemeister move T는 1,2,3이어야 합니다.");
+    if(m.D !== -1 && m.D !== 1) throw new Error("Reidemeister move D는 -1 또는 +1이어야 합니다.");
+    if(!Number.isInteger(m.L) || m.L < 0 || m.L >= (1 << 21)) throw new Error("Reidemeister move L은 21비트 범위여야 합니다.");
+    const t = (m.T - 1) & 0x3;
+    const d = m.D > 0 ? 1 : 0;
+    const L = m.L;
+    body[i*3]     = (t << 6) | (d << 5) | ((L >> 16) & 0x1F);
+    body[i*3 + 1] = (L >> 8) & 0xFF;
+    body[i*3 + 2] =  L & 0xFF;
+  }
+  return concatBytes(header, body);
+}
+
+/* 컴팩트 바이너리 → S */
+/* 3바이트씩 압축된 순서열을 다시 T, D, L 객체의 배열로 복원한다. */
+function unpackSequence(raw){
+  if(raw.length < 7 || dec.decode(raw.slice(0,4)) !== "RSD3")
+    throw new Error("지원하지 않는 S 토큰 형식입니다.");
+  if(raw[4] >= KNOT_PRESETS.length) throw new Error("S 토큰의 기준 매듭 index가 유효하지 않습니다.");
+  const baseId = KNOT_PRESETS[raw[4]].id;
+  const length = (raw[5] << 8) | raw[6];
+  if(raw.length !== 7 + length * 3)
+    throw new Error("S 토큰 길이가 맞지 않습니다.");
+  const S = [];
+  for(let i = 0; i < length; i++){
+    const b0 = raw[7 + i*3];
+    const b1 = raw[7 + i*3 + 1];
+    const b2 = raw[7 + i*3 + 2];
+    const T = ((b0 >> 6) & 0x3) + 1;
+    if(T < 1 || T > 3) throw new Error("S 토큰에 허용되지 않는 Reidemeister move T가 포함되어 있습니다.");
+    const D = ((b0 >> 5) & 0x1) ? 1 : -1;
+    const L = ((b0 & 0x1F) << 16) | (b1 << 8) | b2;
+    S.push({T, D, L});
+  }
+  return {S, baseId};
+}
+
+/* S를 압축하고 마스킹한 뒤 base64url과 분산 KICD 마커를 적용하여 최종 비밀 S 토큰을 만든다. */
+function sequenceToToken(S, baseId){
+  const clearRaw = packSequence(S, baseId);
+  const maskedRaw = maskSequenceTokenRaw(clearRaw);
+  return encodeSpacedMarkerPacket(b64urlEncode(maskedRaw));
+}
+
+/* 입력된 S 토큰을 해석하여 동일한 순서열 S와 기준 매듭 K0를 복원한다. */
+function tokenToSecret(token){
+  const candidates = visibleTokenPayloadCandidates(token);
+  let lastError = null;
+  for(const payload of candidates){
+    try{
+      const raw = b64urlDecode(payload);
+
+      // New masked token format: salt || masked(RSD3...)
+      try{
+        const clearRaw = unmaskSequenceTokenRaw(raw);
+        return unpackSequence(clearRaw);
+      }catch(e){
+        lastError = e;
+      }
+
+      // Legacy token format: direct base64url(RSD3...)
+      try{
+        return unpackSequence(raw);
+      }catch(e){
+        lastError = e;
+      }
+    }catch(e){
+      lastError = e;
+    }
+  }
+  throw new Error("지원하지 않는 S 토큰 형식입니다." + (lastError ? " " + lastError.message : ""));
+}
+
+/* 자명매듭을 제외한 기약매듭 후보 중 하나를 기준 매듭 K0로 무작위 선택한다. */
+function randomBaseId(){
+  const pool = KNOT_PRESETS.filter(k => k.id !== "0_1");
+  return pool[uniformBounded(pool.length)].id;
+}
+
+/* 한 변형의 방향 D만 뒤집어 역변형을 만든다. */
+function inverseMove(m){ return {T:m.T, D:-m.D, L:m.L}; }
+/* 두 변형의 종류, 방향, 위치가 모두 같은지 확인한다. */
+function sameMove(a,b){ return a && b && a.T===b.T && a.D===b.D && a.L===b.L; }
+
+/* 서로 연속한 변형과 역변형 쌍을 제거하여 순서열을 자유 축약한다. 원본 S는 유지하고, 화면의 축약 정보와 국소 특징 계산에 활용한다. */
+function freeReduce(S){
+  const reduced = [];
+  let cancel = 0;
+  for(const m of S){
+    const last = reduced[reduced.length-1];
+    if(last && sameMove(last, inverseMove(m))){
+      reduced.pop();
+      cancel++;
+    }else{
+      reduced.push(m);
+    }
+  }
+  return {reduced, cancel};
+}
+
+/* 변형 객체를 RⅠ+@위치와 같은 사람이 읽기 쉬운 기호로 바꾼다. */
+function moveSymbol(m){
+  const roman = {1:"Ⅰ",2:"Ⅱ",3:"Ⅲ"}[m.T];
+  const sign = m.D > 0 ? "+" : "-";
+  return `R${roman}${sign}@${m.L}`;
+}
+
+/* 전체 순서열을 여러 줄의 기호 문자열로 정리한다. */
+function sequenceSymbols(S, perLine=8){
+  const parts = S.map(moveSymbol);
+  const lines = [];
+  for(let i=0;i<parts.length;i+=perLine){
+    lines.push(parts.slice(i,i+perLine).join(" → "));
+  }
+  return lines.join("\n");
+}
+
+/* 원본 길이, 축약 길이, 취소된 역변형 쌍과 변형 종류별 개수를 요약한다. */
+function sequenceSummary(S){
+  const {reduced, cancel} = freeReduce(S);
+  const c0 = {1:0,2:0,3:0};
+  const c1 = {1:0,2:0,3:0};
+  for(const m of S) c0[m.T]++;
+  for(const m of reduced) c1[m.T]++;
+  return [
+    `원본 |S| = ${S.length}개`,
+    `축약 |S| = ${reduced.length}개`,
+    `취소된 역변형 쌍 = ${cancel}쌍`,
+    `원본 구성: RⅠ ${c0[1]}개, RⅡ ${c0[2]}개, RⅢ ${c0[3]}개`,
+    `축약 구성: RⅠ ${c1[1]}개, RⅡ ${c1[2]}개, RⅢ ${c1[3]}개`
+  ].join("\n");
+}
+
+/* 순서열을 안정적으로 문자열화하여 KICD 입력에 포함할 바이트열을 만든다. */
+function sequenceBytes(S, baseId="3_1"){
+  const obj = {version:"RSEQ-v1", base_knot:baseId, moves:S.map(m=>({D:m.D,L:m.L,T:m.T}))};
+  return concatBytes(enc.encode("KNOT-RSEQ-V1\0"), enc.encode(stableStringify(obj)));
+}
+
+/* ============================================================
+   1-1. KICD: Knot Invariant Convolution Digest
+   ─────────────────────────────────────────────────────────────
+   v4.3 KICD 핵심 구조:
+   브라우저 내 암호화 경로에서 기존 해시/KDF 호출을 제거하고,
+   KICD가 검산값 C, 가변 블록 분할, 순열, 라운드 키, 인증 태그를 모두 생성한다.
+
+   주의:
+   이 HTML 시연판은 실제 planar knot diagram 자료구조를 갖고 있지 않다.
+   따라서 Reidemeister 순서열의 국소 window를 "다이어그램 구간"으로 보고,
+   writhe, signature proxy, Alexander 계수 proxy, Fox p-coloring형 rank 값을
+   빠르게 계산한 뒤 유한체 합성곱과 비선형 변환으로 256비트 digest를 만든다.
+
+   암호학적으로 검증된 표준 KDF는 아니며, 탐구/시연용 설계이다.
+============================================================ */
+
+/* KICD의 수학적 상태 크기와 window, 라운드, 합성곱 커널을 정의한다. */
+const KICD_P = 4294967291n; // largest 32-bit prime
+const KICD_ROWS = 18;
+const KICD_WINDOWS = [5, 9, 17, 31];
+const KICD_ROUNDS = 8;
+const KICD_KERNELS = [
+  [[ 17n,  43n,  97n], [193n, 389n, 769n], [1543n, 3079n, 6151n]],
+  [[ 29n,  71n, 131n], [257n, 521n,1031n], [2053n, 4099n, 8209n]],
+  [[ 37n,  83n, 167n], [331n, 661n,1321n], [2647n, 5297n,10597n]],
+  [[ 41n, 109n, 211n], [421n, 839n,1699n], [3371n, 6761n,13513n]]
+];
+
+/* 모든 KICD 계산값을 소수 p로 나눈 나머지 범위에 넣는다. */
+function modP(x){
+  x = BigInt(x) % KICD_P;
+  return x < 0n ? x + KICD_P : x;
+}
+
+/* 큰 수가 폭발하지 않도록 매 단계 나머지를 취하며 거듭제곱을 계산한다. */
+function powMod(base, exp, mod=KICD_P){
+  base = ((BigInt(base) % mod) + mod) % mod;
+  exp = BigInt(exp);
+  let out = 1n;
+  while(exp > 0n){
+    if(exp & 1n) out = (out * base) % mod;
+    base = (base * base) % mod;
+    exp >>= 1n;
+  }
+  return out;
+}
+
+/* 소수체에서 곱셈 역원을 계산한다. 페르마의 소정리를 이용한다. */
+function invMod(a, p){
+  a = ((a % p) + p) % p;
+  if(a === 0n) return 0n;
+  return powMod(a, p - 2n, p);
+}
+
+/* 32비트 비트열을 순환 회전하여 비트 위치를 섞는다. */
+function rotWord32(x, r){
+  const v = Number(modP(x) & 0xffffffffn) >>> 0;
+  r &= 31;
+  return BigInt(((v << r) | (v >>> (32-r))) >>> 0);
+}
+
+/* 세제곱식, 비트 회전, 이차식을 결합한 KICD 비선형 변환이다. 단순한 선형 관계가 남지 않도록 한다. */
+function kicdNonlinear(x, salt=0n){
+  x = modP(x + salt);
+  const y = modP(x*x*x + 1103515245n*x + 12345n + salt*2654435761n);
+  const z = modP(y + rotWord32(y ^ salt, Number((salt % 23n) + 5n)) + (y >> 7n));
+  return modP(z*z + 747796405n*z + 2891336453n + salt);
+}
+
+/* 유한체 위에서 가우스 소거법을 수행하여 행렬의 랭크를 구한다. 특징량이나 개발자 실험에서 선형 독립성을 확인할 때 사용한다. */
+function gfRank(matrix, p){
+  const A = matrix.map(row => row.map(v => ((BigInt(v) % p) + p) % p));
+  const n = A.length;
+  const m = n ? A[0].length : 0;
+  let rank = 0;
+  for(let col=0; col<m && rank<n; col++){
+    let pivot = -1;
+    for(let r=rank; r<n; r++){
+      if(A[r][col] !== 0n){ pivot = r; break; }
+    }
+    if(pivot < 0) continue;
+    [A[rank], A[pivot]] = [A[pivot], A[rank]];
+    const inv = invMod(A[rank][col], p);
+    for(let c=col; c<m; c++) A[rank][c] = (A[rank][c] * inv) % p;
+    for(let r=0; r<n; r++){
+      if(r === rank || A[r][col] === 0n) continue;
+      const factor = A[r][col];
+      for(let c=col; c<m; c++){
+        A[r][c] = (A[r][c] - factor * A[rank][c]) % p;
+        if(A[r][c] < 0n) A[r][c] += p;
+      }
+    }
+    rank++;
+  }
+  return rank;
+}
+
+/* 32비트 정수 안에 1인 비트가 몇 개인지 센다. */
+function popcount32(n){
+  n = Number(n >>> 0);
+  let c = 0;
+  while(n){ n &= n-1; c++; }
+  return c;
+}
+
+/* 국소 구간에 Fox p-coloring의 조건을 모사한 값을 계산한다. 실제 완전한 매듭 다이어그램이 아닌 시연용 proxy 특징량이다. */
+function localColoringValue(window, baseCfg, prime){
+  /* Fast Fox-coloring proxy.
+     The older prototype used full Gaussian elimination per local window, which becomes too slow
+     once multi-scale windows are enabled. This version keeps the same coloring equation idea
+     but folds constraint violations and propagated labels directly into KICD_P. */
+  const p = BigInt(prime);
+  const arcs = Math.min(32, Math.max(4, window.length + baseCfg.crossing + 2));
+  const labels = Array.from({length:arcs}, (_,i)=>BigInt((i*baseCfg.p + baseCfg.q + prime) % prime));
+  let constraint = 0n;
+  let orbit = 1n;
+  for(let r=0; r<window.length; r++){
+    const m = window[r];
+    const L = Math.abs(m.L);
+    const over = (L + 3*m.T + r + baseCfg.p) % arcs;
+    const u1 = (L + 7*m.T + r + baseCfg.q) % arcs;
+    const u2 = (L*2 + 5*r + baseCfg.crossing + (m.D > 0 ? 1 : 3)) % arcs;
+    const expected = ((2n*labels[over] - labels[u1]) % p + p) % p;
+    const delta = (expected - labels[u2] + p) % p;
+    constraint = modP(constraint*BigInt(prime*prime + 17) + delta + BigInt((r+1)*(m.T+1)));
+    labels[u2] = (expected + BigInt(m.D > 0 ? 1 : prime-1)) % p;
+    labels[u1] = (labels[u1] + labels[over] + BigInt(m.T + r)) % p;
+    orbit = modP(orbit * (labels[u1] + labels[u2] + labels[over] + 1n) + BigInt(L+1)*(delta+1n));
+  }
+  let diversity = 0n;
+  for(let i=0;i<labels.length;i++) diversity = modP(diversity + labels[i]*BigInt(i+1));
+  return modP(powMod(BigInt(prime), BigInt(new Set(labels.map(String)).size), KICD_P) + constraint + orbit + diversity);
+}
+
+/* 한 중심 위치와 window 크기에 대해 writhe, 부호, Alexander 계수 proxy, coloring 값 등 18개 특징값을 추출한다. */
+function localInvariantColumn(work, center, baseId, windowSize){
+  const baseCfg = knotPreset(baseId);
+  const n = work.length;
+  const half = Math.floor(windowSize/2);
+  const window = [];
+  for(let off=-half; off<=half; off++){
+    window.push(work[(center + off + n) % n]);
+  }
+
+  let writhe = 0n;
+  let sig = 0n;
+  let alex0 = 1n;
+  let alex1 = 0n;
+  let alex2 = 0n;
+  let mass = 0n;
+  let locMix = 0n;
+  let adjDist = 0n;
+  let xorFold = 0n;
+  let popFold = 0n;
+  let typePattern = 0n;
+  let dirPattern = 0n;
+  let orderMix = 0n;
+
+  for(let r=0; r<window.length; r++){
+    const m = window[r];
+    const next = window[(r+1) % window.length];
+    const sign = BigInt(m.D > 0 ? 1 : -1);
+    const t = BigInt(m.T);
+    const loc = BigInt(m.L + 1);
+    const nextLoc = BigInt(next.L + 1);
+    const phase = BigInt((r+1)*(center+1)*(windowSize+3));
+
+    // diagram-local writhe proxy
+    writhe += sign * t;
+
+    // signature-like alternating signed interaction
+    sig += sign * BigInt((r % 2 === 0 ? 1 : -1)) * BigInt((m.L % 257) + 1) * t;
+
+    // Alexander-coefficient-like local polynomial fold
+    alex0 = modP(alex0 * (loc + t + BigInt(baseCfg.crossing) + BigInt(windowSize)) + sign*phase);
+    alex1 = modP(alex1 + sign * loc * (t + 3n) + phase*17n + nextLoc*31n);
+    alex2 = modP(alex2 + sign * loc * loc + BigInt(baseCfg.p*baseCfg.q)*(t+1n) + nextLoc*nextLoc);
+
+    mass += BigInt((m.L % 8192) + 1) * (t + 1n) * BigInt(r+1);
+    locMix = kicdNonlinear(
+      locMix + loc * BigInt(1009 + 37*(r+1)) + nextLoc * 917n
+      + t * 257n + BigInt(m.D > 0 ? 1 : 2) * 65537n + phase,
+      BigInt(baseCfg.crossing*1009 + baseCfg.p*917 + baseCfg.q*811 + windowSize*701 + r*313)
+    );
+    adjDist += modP((loc > nextLoc ? loc-nextLoc : nextLoc-loc) + BigInt(m.T*next.T + (m.D === next.D ? 5 : 11)));
+    xorFold = modP(xorFold + BigInt(((m.L ^ next.L ^ (m.T << 5) ^ (m.D > 0 ? 0x55 : 0xaa)) >>> 0)) * BigInt(r+3));
+    popFold += BigInt(popcount32(m.L) + 3*popcount32(m.L ^ next.L) + m.T*7 + (m.D > 0 ? 13 : 29));
+    typePattern = modP(typePattern * 5n + BigInt(m.T + 3*(next.T-1) + r));
+    dirPattern = modP(dirPattern * 3n + BigInt(m.D > 0 ? 1 : 2) + BigInt(r+1));
+    orderMix = kicdNonlinear(orderMix + loc*BigInt(r+1) + t*97n + sign*53n, phase + BigInt(windowSize));
+  }
+
+  const col3  = localColoringValue(window, baseCfg, 3);
+  const col5  = localColoringValue(window, baseCfg, 5);
+  const col7  = localColoringValue(window, baseCfg, 7);
+  const col11 = localColoringValue(window, baseCfg, 11);
+  const localRed = freeReduce(window);
+
+  const crossingSalt = BigInt(baseCfg.crossing*1009 + baseCfg.p*917 + baseCfg.q*811 + windowSize*701);
+  const density = modP(mass + locMix + crossingSalt + BigInt(center+1)*65537n);
+
+  return [
+    modP(BigInt(window.length) + crossingSalt),
+    modP(writhe),
+    modP(sig),
+    alex0,
+    alex1,
+    alex2,
+    col3,
+    col5,
+    col7,
+    col11,
+    density,
+    modP(adjDist),
+    modP(xorFold),
+    modP(popFold),
+    modP(typePattern),
+    modP(dirPattern),
+    modP(BigInt(localRed.reduced.length*131 + localRed.cancel*977 + windowSize*17)),
+    modP(orderMix)
+  ];
+}
+
+/* 순서열의 모든 위치에 여러 크기의 window를 적용하고, 각 특징 벡터를 열로 배열하여 KICD 입력 행렬을 만든다. */
+function buildInvariantMatrix(S, baseId){
+  // 의도적 역변환 쌍도 S 토큰의 비밀 구조에 포함되므로,
+  // KICD는 축약 word가 아니라 원본 순서열 전체를 행렬화한다.
+  // 대신 각 local window 안의 축약 길이/취소 수는 별도 row에 반영된다.
+  const work = S.length ? S : [{T:1, D:1, L:0}];
+  const cols = Math.max(1, work.length * KICD_WINDOWS.length);
+  const M = Array.from({length:KICD_ROWS}, () => Array(cols).fill(0n));
+
+  let c = 0;
+  for(let center=0; center<Math.max(1, work.length); center++){
+    for(let wi=0; wi<KICD_WINDOWS.length; wi++){
+      const w = KICD_WINDOWS[wi];
+      const col = localInvariantColumn(work, center, baseId, w);
+      for(let r=0; r<KICD_ROWS; r++){
+        M[r][c] = modP(col[r] + BigInt((wi+1)*1000003 + (r+1)*4099 + (center+1)*131));
+      }
+      c++;
+    }
+  }
+  return M;
+}
+
+/* 3×3 커널을 특징 행렬 전체에 합성곱하고 비선형 변환을 적용한다. 인접한 국소 정보가 서로 섞이는 핵심 확산 단계이다. */
+function convRound(M, kernel, round){
+  const rows = M.length;
+  const cols = M[0].length;
+  const out = Array.from({length:rows}, () => Array(cols).fill(0n));
+  for(let r=0; r<rows; r++){
+    for(let c=0; c<cols; c++){
+      let acc = 0n;
+      for(let kr=-1; kr<=1; kr++){
+        for(let kc=-1; kc<=1; kc++){
+          const rr = (r + kr + rows) % rows;
+          const cc = (c + kc + cols) % cols;
+          const kval = kernel[kr+1][kc+1];
+          acc = modP(acc + M[rr][cc] * kval + BigInt((rr+1)*(cc+1)*(round+1)));
+        }
+      }
+      out[r][c] = kicdNonlinear(acc ^ M[(r+round+1)%rows][(c+round*3+1)%cols], BigInt((round+1)*1000003 + (r+1)*4099 + (c+1)*131));
+    }
+  }
+  return out;
+}
+
+/* 라운드마다 행과 열의 위치를 결정론적으로 재배열하여 같은 위치 관계가 반복되는 것을 막는다. */
+function permuteMatrix(M, round){
+  const rows = M.length;
+  const cols = M[0].length;
+  const out = Array.from({length:rows}, () => Array(cols).fill(0n));
+  for(let r=0; r<rows; r++){
+    const srcR = (r + round*5 + (round % 2 ? rows-1 : 0)) % rows;
+    for(let c=0; c<cols; c++){
+      const srcC = (c + round*7 + r*3 + (round % 3)*11) % cols;
+      out[r][c] = kicdNonlinear(M[srcR][srcC] + BigInt((r+1)*(c+1)*(round+1)), BigInt(0x9e3779b1 + round*313 + r*17 + c));
+    }
+  }
+  return out;
+}
+
+/* salt, nonce, 평문 길이처럼 외부 문맥 정보를 KICD 내부 상태에 흡수한다. */
+function mixContextBytesIntoState(state, contextBytes, label){
+  const labelBytes = enc.encode(label);
+  const stream = concatBytes(labelBytes, new Uint8Array([0]), contextBytes || new Uint8Array());
+  const n = state.length;
+  for(let i=0; i<stream.length; i++){
+    const idx = (i + Number(state[(i*5 + 1) % n] % BigInt(n))) % n;
+    const b = BigInt(stream[i]);
+    const salt = BigInt((i+1)*104729 + (idx+1)*8191);
+    state[idx] = kicdNonlinear(state[idx] + b + BigInt(i+1)*257n, salt);
+    state[(idx+3)%n] = modP(state[(idx+3)%n] + state[idx]*(b+1n) + BigInt(i+17));
+    state[(idx+5)%n] = kicdNonlinear(state[(idx+5)%n] ^ (b << BigInt((i % 13) + 1)), salt + 97n);
+  }
+}
+
+/* 여러 라운드를 거친 큰 행렬 상태를 고정 길이 바이트열로 압축한다. KICD의 최종 다이제스트를 출력하는 단계이다. */
+function squeezeKICD(M, baseId, length, contextBytes=new Uint8Array(), label="KICD-DIGEST", words=8){
+  const baseBytes = enc.encode(baseId + "|" + String(length) + "|" + label + "|KICD-v4.2-cap512");
+  const state = [
+    0x243f6a88n, 0x85a308d3n, 0x13198a2en, 0x03707344n,
+    0xa4093822n, 0x299f31d0n, 0x082efa98n, 0xec4e6c89n,
+    0x452821e6n, 0x38d01377n, 0xbe5466cfn, 0x34e90c6cn,
+    0xc0ac29b7n, 0xc97c50ddn, 0x3f84d5b5n, 0xb5470917n
+  ];
+  const nstate = state.length;
+
+  mixContextBytesIntoState(state, baseBytes, "KICD-BASE");
+  mixContextBytesIntoState(state, contextBytes, label);
+
+  const rows = M.length;
+  const cols = M[0].length;
+  for(let r=0; r<rows; r++){
+    for(let c=0; c<cols; c++){
+      const idx = (r*17 + c*31 + Number(M[r][c] % BigInt(nstate))) % nstate;
+      const salt = BigInt((r+1)*65537 + (c+1)*257 + idx*17);
+      state[idx] = kicdNonlinear(state[idx] + M[r][c] * BigInt((r+3)*(c+5)), salt);
+      state[(idx+3)%nstate] = modP(state[(idx+3)%nstate] + state[idx] + M[r][c]*BigInt(idx+1));
+      state[(idx+6)%nstate] = kicdNonlinear(state[(idx+6)%nstate] + state[(idx+3)%nstate] + BigInt(r+c+1), salt + 313n);
+      state[(idx+11)%nstate] = kicdNonlinear(state[(idx+11)%nstate] ^ (M[r][c] << BigInt((r+c) % 11)), salt + 997n);
+    }
+  }
+
+  const out = [];
+  let round = 0;
+  const rateWords = Math.min(8, Math.floor(nstate / 2));
+  while(out.length < words){
+    const old = state.slice();
+    for(let i=0; i<nstate; i++){
+      const a0 = old[i];
+      const b = old[(i+1)%nstate];
+      const c = old[(i+5)%nstate];
+      const d = old[(i+7)%nstate];
+      const e = old[(i+11)%nstate];
+      state[i] = kicdNonlinear(
+        a0 + b*33n + c*65537n + d*17n + e*131071n + BigInt(round+1)*0x9e3779b1n,
+        BigInt(round*1009 + i*313)
+      );
+    }
+    if(round >= 3){
+      for(let i=0; i<rateWords && out.length<words; i++){
+        out.push(Number(state[i] % 0x100000000n).toString(16).padStart(8,"0"));
+      }
+    }
+    round++;
+  }
+  return out.join("");
+}
+
+const __kicdMatrixCache = new Map();
+/* 같은 S와 K0로 만든 특징 행렬을 캐시에서 재사용하기 위한 식별 키를 만든다. */
+function __kicdMatrixKey(S, baseId){
+  let s = baseId + "|" + S.length;
+  for(const m of S) s += ";" + m.T + "," + m.D + "," + m.L;
+  return s;
+}
+/* S와 K0에서 특징 행렬을 만들고 합성곱·순열 라운드·squeeze를 거쳐 최종 KICD 값을 16진수로 출력한다. */
+function kicdDigestHex(S, baseId="3_1", contextBytes=new Uint8Array(), label="CHECKSUM", words=8){
+  // [OPT1] 합성곱/순열까지 끝낸 행렬은 (S, baseId)에만 의존하므로 메시지마다 재계산하지 않고 캐시한다.
+  const key = __kicdMatrixKey(S, baseId);
+  let M = __kicdMatrixCache.get(key);
+  if(!M){
+    M = buildInvariantMatrix(S, baseId);
+    for(let r=0; r<KICD_ROUNDS; r++){
+      M = convRound(M, KICD_KERNELS[r % KICD_KERNELS.length], r);
+      M = permuteMatrix(M, r);
+    }
+    __kicdMatrixCache.set(key, M);
+  }
+  return squeezeKICD(M, baseId, S.length, contextBytes, label, words);
+}
+
+/* 현재 S와 K0를 대표하는 로컬 검산값 C를 만든다. 같은 비밀 구조를 입력하면 같은 값이 재생성된다. */
+function localChecksumC(S, baseId="3_1"){
+  return kicdDigestHex(S, baseId, enc.encode("LOCAL-CHECKSUM-C"), "CHECKSUM", 8);
+}
+
+
+/* VBC의 태그 길이, 외부·내부 라운드 수, XDL 층 수와 가변 블록 크기 범위이다. */
+const KICD_VBC_TAG_LEN = 32;
+const KICD_VBC_ROUNDS = 6;
+const KICD_VBC_INNER_ROUNDS = 5;
+const KICD_VBC_XDL_LAYERS = 3;
+const KICD_VBC_MIN_BLOCK = 8;
+const KICD_VBC_MAX_BLOCK = 48;
+let __vbcSessionSeed = null;
+
+/* VBC 한 번의 실행 동안 반복 사용할 KICD 세션 시드를 미리 생성한다. 같은 값을 매 함수마다 다시 계산하는 비용을 줄인다. */
+function beginVbcSession(S, baseId, salt, nonce, aadBytes, totalLength){
+  const context = concatBytes(
+    enc.encode("KICD-VBC-A-MASTER\0"),
+    salt,
+    enc.encode("\0NONCE\0"),
+    nonce,
+    enc.encode("\0AAD\0"),
+    aadBytes,
+    enc.encode("\0LEN\0"),
+    u32be(totalLength >>> 0),
+    enc.encode("\0BASE\0"),
+    enc.encode(baseId)
+  );
+  __vbcSessionSeed = kicdBlockBytes(S, baseId, context, "VBC-A-MASTER-SEED");
+}
+
+/* VBC 실행이 끝난 뒤 메모리에 남은 세션 시드를 비운다. */
+function endVbcSession(){
+  __vbcSessionSeed = null;
+}
+
+/* ============================================================
+   2. KICD-VBC: Variable Block Cipher
+   ─────────────────────────────────────────────────────────────
+   AES가 16바이트 고정 state를 반복 변환한다면,
+   KICD-VBC는 S+salt+nonce+N으로 자연수 분할을 재생성해
+   평문 전체를 가변 블록으로 나눈다.
+
+   재생성 원리:
+     - partition과 permutation은 패킷에 저장하지 않는다.
+     - 복호화 시 S, salt, nonce, N으로 동일하게 재생성한다.
+     - 인증 태그에는 생성된 partition/permutation plan 요약을 함께 넣는다.
+
+   각 가변 블록 내부 연산은 AES식 라운드로 구성한다.
+     AddRoundKey  : KICD round key XOR
+     SubBytes     : AES S-box 치환
+     ShiftRows    : variable row rotation
+     MixColumns   : AES GF(2^8) 열 혼합
+============================================================ */
+
+/* 두 바이트열을 같은 위치끼리 XOR한다. 코드에서 마스킹, 키 결합, Feistel 확산에 반복적으로 사용된다. */
+function xorBytes(a, b){
+  const out = new Uint8Array(a.length);
+  for(let i=0; i<a.length; i++) out[i] = a[i] ^ b[i];
+  return out;
+}
+
+/* 인증 태그 비교 과정이 처음 다른 위치에서 바로 끝나지 않도록 전체 길이를 끝까지 비교한다. */
+function constantTimeEqual(a, b){
+  let diff = (a.length ^ b.length);
+  const maxLen = Math.max(a.length, b.length);
+  for(let i=0; i<maxLen; i++){
+    const x = i < a.length ? a[i] : 0;
+    const y = i < b.length ? b[i] : 0;
+    diff |= x ^ y;
+  }
+  return diff === 0;
+}
+
+/* KICD 16진수 다이제스트를 실제 암호 연산에서 사용할 바이트열로 바꾼다. */
+function kicdBlockBytes(S, baseId, contextBytes, label="VBC-BLOCK"){
+  return hexToBytes(kicdDigestHex(S, baseId, contextBytes, label, 8));
+}
+
+/* [DEPRECATED v4.1-NLKS] 선형(xorshift128) 확장기 — 더 이상 키스케줄에 사용하지 않음.
+   GF(2) 선형이라 원시출력 노출 시 상태복원이 가능했다. kicdExpandFromSeed로 대체됨.
+   하위 호환/참고용으로만 남겨둠. */
+/* 과거에 사용했던 선형 xorshift 확장기이다. 상태 복원 가능성 때문에 현재 핵심 키스케줄에서는 사용하지 않고 참고용으로만 남겨 두었다. */
+function prngExpandFromSeed(seedBytes, label, byteLength){
+  const out = new Uint8Array(byteLength);
+  if(byteLength <= 0) return out;
+  const lb = enc.encode(label || "KICD-PRNG");
+  let x = 0x9E3779B9 >>> 0;
+  let y = 0x243F6A88 >>> 0;
+  let z = 0xB7E15162 >>> 0;
+  let w = 0xDEADBEEF >>> 0;
+  for(let i=0; i<seedBytes.length; i++){
+    const b = seedBytes[i];
+    x = (x ^ ((b + i) * 2654435761)) >>> 0;
+    y = (y + ((b ^ 0xA5) * 1597334677)) >>> 0;
+    z = (z ^ ((b + 17) << ((i % 4)*8))) >>> 0;
+    w = (w + x + y + z + b) >>> 0;
+  }
+  for(let i=0; i<lb.length; i++){
+    x = (x + lb[i] + ((x << 7) >>> 0)) >>> 0;
+    y ^= (lb[i] * 2246822519) >>> 0;
+    z = (z + y + i) >>> 0;
+    w ^= z >>> ((i % 5) + 1);
+  }
+  /* 과거 선형 확장기의 다음 32비트 출력을 만든다. 현재 핵심 경로에서는 사용하지 않는다. */
+  function next32(){
+    // xorshift128 style generator, seeded by KICD digest.
+    const t = (x ^ ((x << 11) >>> 0)) >>> 0;
+    x = y; y = z; z = w;
+    w = (w ^ (w >>> 19) ^ t ^ (t >>> 8)) >>> 0;
+    w = (w + 0x9E3779B9) >>> 0;
+    return w >>> 0;
+  }
+  let o = 0;
+  while(o < byteLength){
+    const v = next32();
+    out[o++] = v & 255;
+    if(o < byteLength) out[o++] = (v >>> 8) & 255;
+    if(o < byteLength) out[o++] = (v >>> 16) & 255;
+    if(o < byteLength) out[o++] = (v >>> 24) & 255;
+  }
+  return out;
+}
+
+/* ============================================================
+   [PATCH v4.1-NLKS] 비선형 키스케줄 확장기
+   ─────────────────────────────────────────────────────────────
+   기존 prngExpandFromSeed(xorshift128 계열, GF(2) 선형)는
+   원시출력 16바이트만 노출되면 내부상태가 복원되어 이후 스트림이
+   100% 예측되는 약점이 있었다(선형 상태복원).
+   이를 KICD 자체의 비선형 파이프라인(유한체 합성곱 + 큐빅 비선형
+   + 스펀지 squeeze)으로 대체한다. 동일한 선형 상태복원 공격에 대해
+   예측 성공률이 0%로 떨어지는 것을 측정으로 확인하였다.
+   주의: 이 변경은 '선형 PRNG'라는 이름 붙은 결함 하나를 제거할 뿐,
+   KICD-VBC 전체의 암호학적 안전성을 증명하지는 않는다.
+============================================================ */
+/* ============================================================
+   [PATCH v4.1-NLKS-FAST] 고속 비선형 확장기 (BigInt 제거)
+   ─────────────────────────────────────────────────────────────
+   기존 kicdExpandFromSeed는 KICD 파이프라인을 BigInt로 돌려
+   호출당 4~8ms가 걸렸고, 라운드키가 메시지 길이에 비례해 수천 번
+   호출되어 1KB 암호화에 ~9초가 걸렸다.
+   동일한 설계 철학(유한체 합성곱 + 큐빅 비선형 + 스펀지 squeeze)을
+   유지하되, 값이 모두 32비트(mod 2^32-5)임을 이용해 BigInt 대신
+   Number 기반 정확 modmul(상·하위 16비트 분할)로 재구현한다.
+   호출당 ~0.12ms로 약 40배 빨라지며, 보안 지표(①시드 아발란치
+   ~50%, ②라운드키 GF(2) 풀랭크, ③선형 상태복원 0%)는 유지된다.
+   주의: 이 변경은 속도 최적화이며, 자작 암호 전체의 안전성을
+   증명하지는 않는다. (실기밀 보호는 v3=AES-256-GCM+HKDF 권장)
+============================================================ */
+/* 반복 호출이 많은 키 확장 부분을 빠르게 처리하기 위한 32비트 KICD 상수이다. */
+const KICD_FAST_P = 4294967291; // 2^32 - 5
+/* 32비트 범위에서 곱셈 결과의 정밀도를 잃지 않도록 16비트 단위로 나누어 mod p 곱셈을 수행한다. */
+function kicdFastMulMod(a, b){
+  a = a % KICD_FAST_P; if(a < 0) a += KICD_FAST_P;
+  const bh = Math.floor(b / 65536), bl = b % 65536;
+  let lo = (a * bl) % KICD_FAST_P;
+  let hi = (a * bh) % KICD_FAST_P; hi = (hi * 65536) % KICD_FAST_P;
+  let r = lo + hi; if(r >= KICD_FAST_P) r -= KICD_FAST_P; return r;
+}
+/* 고속 KICD 확장기에서 두 값을 더하고 mod p 범위로 정리한다. */
+function kicdFastAdd(a, b){ let r = (a + b) % KICD_FAST_P; if(r < 0) r += KICD_FAST_P; return r; }
+/* 고속 확장기용 세제곱 비선형 함수이다. */
+function kicdFastNonlinear(x){ // x^3 + 1103515245 x + 12345  (mod p)
+  return kicdFastAdd(kicdFastAdd(kicdFastMulMod(kicdFastMulMod(x, x), x), kicdFastMulMod(1103515245, x)), 12345);
+}
+const KICD_FAST_IV = [
+  0x243f6a88,0x85a308d3,0x13198a2e,0x03707344,0xa4093822,0x299f31d0,0x082efa98,0xec4e6c89,
+  0x452821e6,0x38d01377,0xbe5466cf,0x34e90c6c,0xc0ac29b7,0xc97c50dd,0x3f84d5b5,0xb5470917
+];
+const KICD_FAST_KERN = [17,43,97,193,389,769,1543,3079];
+
+/* KICD에서 얻은 짧은 시드를 필요한 길이의 비선형 키스트림으로 확장한다. 라운드 키, 순열 난수, XDL 마스크 생성에 사용한다. */
+function kicdExpandFromSeed(seedBytes, label, byteLength){
+  if(byteLength <= 0) return new Uint8Array();
+  const S = KICD_FAST_IV.slice();
+  const lab = label || "X";
+  const absorb = (byte, i) => {
+    const j = i & 15;
+    S[j] = kicdFastNonlinear(kicdFastAdd(kicdFastMulMod(S[j], 131), byte + 1));
+    S[(j+7) & 15] = kicdFastAdd(S[(j+7) & 15], kicdFastMulMod(S[j], KICD_FAST_KERN[i & 7]));
+  };
+  for(let i=0; i<lab.length; i++) absorb(lab.charCodeAt(i), i);
+  for(let i=0; i<seedBytes.length; i++) absorb(seedBytes[i], i + lab.length);
+  absorb(byteLength & 255, 0x3FF); absorb((byteLength >>> 8) & 255, 0x400);
+  /* 16개 내부 상태를 이웃 상태와 커널로 섞고 비선형 변환하는 한 라운드이다. */
+  function round(){
+    const T = new Array(16);
+    for(let j=0; j<16; j++){
+      let acc = S[j];
+      acc = kicdFastAdd(acc, kicdFastMulMod(S[(j+1) & 15], KICD_FAST_KERN[j & 7]));
+      acc = kicdFastAdd(acc, kicdFastMulMod(S[(j+15) & 15], KICD_FAST_KERN[(j+3) & 7]));
+      T[j] = kicdFastNonlinear(acc);
+    }
+    for(let j=0; j<16; j++) S[j] = T[j];
+  }
+  for(let r=0; r<6; r++) round();
+  const out = new Uint8Array(byteLength); let o = 0;
+  while(o < byteLength){
+    round();
+    for(let j=0; j<16 && o < byteLength; j++){
+      const v = S[j] >>> 0;
+      out[o++] = v & 255;
+      if(o < byteLength) out[o++] = (v >>> 8) & 255;
+      if(o < byteLength) out[o++] = (v >>> 16) & 255;
+      if(o < byteLength) out[o++] = (v >>> 24) & 255;
+    }
+  }
+  return out;
+}
+
+/* S, K0, label, salt·nonce 등의 문맥을 결합하여 목적별 KICD 바이트열을 생성한다. label을 달리해 서로 다른 용도의 출력이 겹치지 않게 한다. */
+function kicdBytes(S, baseId, label, contextParts, byteLength){
+  const parts = [];
+  for(const part of contextParts){
+    if(typeof part === "string") parts.push(enc.encode(part));
+    else parts.push(part || new Uint8Array());
+  }
+  const seedContext = concatBytes(
+    __vbcSessionSeed || new Uint8Array(),
+    enc.encode("KICD-VBC-A-PRF-SEED\0"),
+    enc.encode(label || ""),
+    enc.encode("\0LEN\0"),
+    u32be(byteLength >>> 0),
+    enc.encode("\0CTX\0"),
+    ...parts
+  );
+  if(__vbcSessionSeed){
+    return kicdExpandFromSeed(seedContext, label, byteLength);
+  }
+  const seed = kicdBlockBytes(S, baseId, seedContext, label + "-SEED");
+  return kicdExpandFromSeed(seed, label, byteLength);
+}
+
+/* 바이트 스트림의 일정 위치에서 32비트 값을 꺼낸다. */
+function readU32FromStream(bytes, idx){
+  if(bytes.length < 4) return 0;
+  const o = (idx * 4) % Math.max(1, bytes.length - 3);
+  return ((((bytes[o] << 24) >>> 0) ^ (bytes[o+1] << 16) ^ (bytes[o+2] << 8) ^ bytes[o+3]) >>> 0);
+}
+
+/* 정수 배열을 4바이트씩 이어 붙인 바이트열로 바꾼다. */
+function u32ArrayBytes(arr){
+  const out = new Uint8Array(arr.length * 4);
+  for(let i=0; i<arr.length; i++) out.set(u32be(arr[i] >>> 0), i*4);
+  return out;
+}
+
+/* 평문 길이 N을 최소·최대 블록 크기 조건 아래 여러 자연수의 합으로 나눈다. KICD 스트림이 분할 방식을 결정한다. */
+function vbcPartitionSizes(S, baseId, salt, nonce, aadBytes, totalLength, round){
+  if(totalLength <= 0) return [];
+  if(totalLength <= KICD_VBC_MIN_BLOCK) return [totalLength];
+  const minSize = Math.min(KICD_VBC_MIN_BLOCK, totalLength);
+  const maxSize = Math.min(KICD_VBC_MAX_BLOCK, Math.max(minSize, totalLength));
+  const rnd = kicdBytes(S, baseId, "VBC-PARTITION", [
+    "NATURAL-SUM-PARTITION", salt, nonce, aadBytes, u32be(totalLength), u32be(round)
+  ], Math.max(96, Math.floor((totalLength + 1) / 2)));
+  const sizes = [];
+  let remaining = totalLength;
+  let i = 0;
+  while(remaining > 0){
+    if(remaining <= maxSize){
+      sizes.push(remaining);
+      break;
+    }
+    const span = Math.max(1, maxSize - minSize + 1);
+    const bounded = boundedFromStream(rnd, i * 4, span);
+    const offset = bounded[0];
+    i = bounded[1];
+    let size = minSize + offset;
+    if(remaining - size < minSize) size = remaining - minSize;
+    size = Math.max(1, Math.min(size, remaining));
+    sizes.push(size);
+    remaining -= size;
+  }
+  return sizes;
+}
+
+/* 계산된 블록 크기 배열에 따라 바이트열을 실제 가변 블록들로 자른다. */
+function splitBySizes(bytes, sizes){
+  const out = [];
+  let off = 0;
+  for(const size of sizes){
+    out.push(bytes.slice(off, off + size));
+    off += size;
+  }
+  return out;
+}
+
+/* 여러 가변 블록을 다시 하나의 연속된 바이트열로 합친다. */
+function concatBlocks(blocks){
+  return blocks.length ? concatBytes(...blocks) : new Uint8Array();
+}
+
+/* KICD 난수로 Fisher–Yates 셔플을 수행하여 편향 없는 블록 순열을 만든다. */
+function permutationFromKICD(S, baseId, salt, nonce, aadBytes, count, round, label="VBC-PERM"){
+  const perm = Array.from({length:count}, (_,i)=>i);
+  if(count <= 1) return perm;
+  const rnd = kicdBytes(S, baseId, label, [
+    label, salt, nonce, aadBytes, u32be(count), u32be(round)
+  ], count * 8 + 32);
+  let ri = 0;
+  for(let i=count-1; i>0; i--){
+    const bounded = boundedFromStream(rnd, ri, i + 1);
+    const j = bounded[0];
+    ri = bounded[1];
+    [perm[i], perm[j]] = [perm[j], perm[i]];
+  }
+  return perm;
+}
+
+/* 생성된 순열에 따라 블록들의 위치를 재배열한다. */
+function applyPermutation(items, perm){
+  // output[i] = input[perm[i]]
+  return perm.map(i => items[i]);
+}
+
+/* 복호화 과정에서 역순열을 적용하여 블록들을 암호화 전 위치로 되돌린다. */
+function invertBlockPermutation(permutedBlocks, perm){
+  const restored = new Array(permutedBlocks.length);
+  for(let outIdx=0; outIdx<permutedBlocks.length; outIdx++){
+    restored[perm[outIdx]] = permutedBlocks[outIdx];
+  }
+  return restored;
+}
+
+// ---- AES-like byte operations ----
+/* AES의 유한체 GF(2^8)에서 두 바이트를 곱한다. 기약다항식에 해당하는 0x1B로 차수를 줄인다. */
+function gfMul(a, b){
+  let p = 0;
+  for(let i=0; i<8; i++){
+    if(b & 1) p ^= a;
+    const hi = a & 0x80;
+    a = (a << 1) & 0xFF;
+    if(hi) a ^= 0x1B;
+    b >>= 1;
+  }
+  return p & 0xFF;
+}
+
+/* GF(2^8)에서 반복 제곱 방식으로 거듭제곱을 계산한다. */
+function gfPow(a, e){
+  let out = 1, base = a;
+  while(e > 0){
+    if(e & 1) out = gfMul(out, base);
+    base = gfMul(base, base);
+    e >>= 1;
+  }
+  return out;
+}
+
+/* 8비트 값을 왼쪽으로 순환 회전한다. AES S-box의 아핀 변환에 사용한다. */
+function rotl8(x, n){ return ((x << n) | (x >> (8-n))) & 0xFF; }
+
+/* GF(2^8)의 곱셈 역원과 아핀 변환으로 AES S-box와 inverse S-box를 직접 생성한다. */
+function makeAesSBoxes(){
+  const sbox = new Uint8Array(256);
+  const inv = new Uint8Array(256);
+  for(let x=0; x<256; x++){
+    const y = x === 0 ? 0 : gfPow(x, 254);
+    const s = (y ^ rotl8(y,1) ^ rotl8(y,2) ^ rotl8(y,3) ^ rotl8(y,4) ^ 0x63) & 0xFF;
+    sbox[x] = s;
+    inv[s] = x;
+  }
+  return {sbox, inv};
+}
+
+/* 프로그램 시작 시 AES S-box와 inverse S-box를 한 번 생성하여 이후 모든 블록에서 재사용한다. */
+const AES_BOXES = makeAesSBoxes();
+
+/* 블록의 각 바이트를 AES S-box로 치환한다. 복호화에서는 inverse S-box를 사용한다. */
+function subBytesV(block, inverse=false){
+  // [OPT] in-place 치환 (할당 제거)
+  const box = inverse ? AES_BOXES.inv : AES_BOXES.sbox;
+  for(let i=0; i<block.length; i++) block[i] = box[block[i]];
+  return block;
+}
+
+/* KICD에서 파생된 라운드 키를 블록과 XOR한다. XOR이므로 같은 키를 다시 적용하면 원래 값으로 돌아온다. */
+function addRoundKeyV(S, baseId, salt, nonce, aadBytes, block, round, blockIndex, stage){
+  const key = kicdBytes(S, baseId, "VBC-ADD-ROUND-KEY", [
+    "ADD-ROUND-KEY", salt, nonce, aadBytes, u32be(round), u32be(blockIndex), u32be(stage), u32be(block.length)
+  ], block.length);
+  return xorBytes(block, key);
+}
+
+/* 가변 길이 블록에서도 바이트 위치가 고르게 이동하도록 네 묶음으로 나누어 순환 이동한다. */
+function shiftRowsV(block, round, blockIndex, inverse=false){
+  // [OPT] in-place 행 회전 (vals 스냅샷 후 같은 버퍼에 기록)
+  const rows = Math.min(4, Math.max(1, block.length));
+  for(let r=0; r<rows; r++){
+    const pos = [];
+    for(let i=r; i<block.length; i+=rows) pos.push(i);
+    const n = pos.length;
+    if(n <= 1) continue;
+    let shift = (r + round + blockIndex + 1) % n;
+    if(inverse) shift = (n - shift) % n;
+    const vals = pos.map(p => block[p]);
+    for(let i=0; i<n; i++) block[pos[i]] = vals[(i + shift) % n];
+  }
+  return block;
+}
+
+/* 4바이트 한 열에 AES MixColumns 행렬 또는 그 역행렬을 곱한다. */
+function mixOneColumn(a0,a1,a2,a3, inverse=false){
+  if(!inverse){
+    return [
+      gfMul(2,a0) ^ gfMul(3,a1) ^ a2 ^ a3,
+      a0 ^ gfMul(2,a1) ^ gfMul(3,a2) ^ a3,
+      a0 ^ a1 ^ gfMul(2,a2) ^ gfMul(3,a3),
+      gfMul(3,a0) ^ a1 ^ a2 ^ gfMul(2,a3)
+    ].map(x=>x&0xFF);
+  }
+  return [
+    gfMul(14,a0) ^ gfMul(11,a1) ^ gfMul(13,a2) ^ gfMul(9,a3),
+    gfMul(9,a0) ^ gfMul(14,a1) ^ gfMul(11,a2) ^ gfMul(13,a3),
+    gfMul(13,a0) ^ gfMul(9,a1) ^ gfMul(14,a2) ^ gfMul(11,a3),
+    gfMul(11,a0) ^ gfMul(13,a1) ^ gfMul(9,a2) ^ gfMul(14,a3)
+  ].map(x=>x&0xFF);
+}
+
+/* 블록 안의 완전한 4바이트 열마다 MixColumns를 적용하여 한 바이트의 변화를 열 전체로 확산한다. */
+function mixColumnsV(block, inverse=false){
+  // [OPT] in-place 열 혼합 (4바이트 읽은 뒤 같은 위치에 기록)
+  const full = Math.floor(block.length / 4) * 4;
+  for(let i=0; i<full; i+=4){
+    const m = mixOneColumn(block[i], block[i+1], block[i+2], block[i+3], inverse);
+    block[i] = m[0]; block[i+1] = m[1]; block[i+2] = m[2]; block[i+3] = m[3];
+  }
+  // trailing 1~3 bytes는 길이를 유지한 채 다른 단계의 영향만 받는다.
+  return block;
+}
+
+/* 미리 만든 라운드 키스트림을 사용하여 한 가변 블록에 SubBytes, ShiftRows, MixColumns, AddRoundKey를 반복 적용한다. */
+function vbcAesLikeBlockKS(block, round, blockIndex, encrypt, ks, ksOff){
+  // [OPT3] 라운드 전역 키스트림(ks)에서 이 블록 몫을 잘라 AddRoundKey를 in-place로 수행.
+  const L = block.length;
+  let b = new Uint8Array(block);
+  const ark = (stage) => { const o = ksOff + stage*L; for(let i=0; i<L; i++) b[i] ^= ks[o+i]; };
+  if(encrypt){
+    for(let inner=0; inner<KICD_VBC_INNER_ROUNDS; inner++){
+      ark(inner*2);
+      b = subBytesV(b, false);
+      b = shiftRowsV(b, round + inner, blockIndex, false);
+      b = mixColumnsV(b, false);
+      ark(inner*2 + 1);
+    }
+  }else{
+    for(let inner=KICD_VBC_INNER_ROUNDS-1; inner>=0; inner--){
+      ark(inner*2 + 1);
+      b = mixColumnsV(b, true);
+      b = shiftRowsV(b, round + inner, blockIndex, true);
+      b = subBytesV(b, true);
+      ark(inner*2);
+    }
+  }
+  return b;
+}
+// [legacy] 호출당 PRF를 새로 돌리던 원본 블록 변환 — OPT3로 대체되어 더 이상 사용하지 않음.
+/* 과거 방식의 블록 변환이다. 블록마다 키스트림을 새로 생성해 느리므로 현재 최적화 경로에서는 사용하지 않는다. */
+function vbcAesLikeBlock_legacy(S, baseId, salt, nonce, aadBytes, block, round, blockIndex, encrypt=true){
+  let b = new Uint8Array(block);
+  if(encrypt){
+    for(let inner=0; inner<KICD_VBC_INNER_ROUNDS; inner++){
+      b = addRoundKeyV(S, baseId, salt, nonce, aadBytes, b, round, blockIndex, inner*2);
+      b = subBytesV(b, false);
+      b = shiftRowsV(b, round + inner, blockIndex, false);
+      b = mixColumnsV(b, false);
+      b = addRoundKeyV(S, baseId, salt, nonce, aadBytes, b, round, blockIndex, inner*2 + 1);
+    }
+  }else{
+    for(let inner=KICD_VBC_INNER_ROUNDS-1; inner>=0; inner--){
+      b = addRoundKeyV(S, baseId, salt, nonce, aadBytes, b, round, blockIndex, inner*2 + 1);
+      b = mixColumnsV(b, true);
+      b = shiftRowsV(b, round + inner, blockIndex, true);
+      b = subBytesV(b, true);
+      b = addRoundKeyV(S, baseId, salt, nonce, aadBytes, b, round, blockIndex, inner*2);
+    }
+  }
+  return b;
+}
+
+/* 한 라운드에서 사용할 가변 블록 크기와 블록 순열을 함께 계산한다. */
+function vbcRoundPlan(S, baseId, salt, nonce, aadBytes, totalLength, round){
+  const sizes = vbcPartitionSizes(S, baseId, salt, nonce, aadBytes, totalLength, round);
+  const perm = permutationFromKICD(S, baseId, salt, nonce, aadBytes, sizes.length, round, "VBC-BLOCK-ORDER-A");
+  return {sizes, perm, permutedSizes: perm.map(i => sizes[i])};
+}
+
+/* 모든 라운드의 분할표와 순열표를 바이트열로 정리한다. 인증 태그가 암호 구조 자체의 변경도 감지하도록 한다. */
+function vbcPlanBytes(S, baseId, salt, nonce, aadBytes, totalLength){
+  const chunks = [enc.encode("KICD-VBC-A-PLAN-XDL\0"), u32be(totalLength), u32be(KICD_VBC_XDL_LAYERS)];
+  for(let round=0; round<KICD_VBC_ROUNDS; round++){
+    const {sizes, perm} = vbcRoundPlan(S, baseId, salt, nonce, aadBytes, totalLength, round);
+    chunks.push(enc.encode("\0R\0"), u32be(round), u32be(sizes.length), u32ArrayBytes(sizes), u32ArrayBytes(perm));
+    chunks.push(enc.encode("\0XDL\0"), u32be(round), u32be(KICD_VBC_XDL_LAYERS), u32be(totalLength));
+  }
+  return concatBytes(...chunks);
+}
+
+/* 원본 배열을 훼손하지 않고 마스크와 XOR한 새 배열을 만든다. */
+function xorIntoCopy(a, mask){
+  const out = new Uint8Array(a.length);
+  for(let i=0; i<a.length; i++) out[i] = a[i] ^ mask[i];
+  return out;
+}
+
+/* 반대쪽 절반의 내용과 KICD 문맥으로부터 XDL에서 사용할 마스크 F 또는 G를 만든다. */
+function xdlFunctionBytes(S, baseId, salt, nonce, aadBytes, partnerBytes, outLen, round, layer, side){
+  return kicdBytes(S, baseId, "VBC-XDL-F", [
+    "CROSS-BLOCK-DIFFUSION", salt, nonce, aadBytes,
+    u32be(round), u32be(layer), u32be(side), u32be(partnerBytes.length), u32be(outLen), partnerBytes
+  ], outLen);
+}
+
+/* 데이터를 L과 R로 나누고 L←L⊕F(R), R←R⊕G(L)를 적용한다. 복호화는 정확히 반대 순서로 XOR하여 복원한다. */
+function xdlLayerOnce(S, baseId, salt, nonce, aadBytes, data, round, layer, encrypt=true){
+  const N = data.length;
+  if(N < 2) return new Uint8Array(data);
+  const mid = Math.ceil(N / 2);
+  let L = data.slice(0, mid);
+  let R = data.slice(mid);
+  if(encrypt){
+    const f = xdlFunctionBytes(S, baseId, salt, nonce, aadBytes, R, L.length, round, layer, 0);
+    L = xorIntoCopy(L, f);
+    const g = xdlFunctionBytes(S, baseId, salt, nonce, aadBytes, L, R.length, round, layer, 1);
+    R = xorIntoCopy(R, g);
+  }else{
+    const g = xdlFunctionBytes(S, baseId, salt, nonce, aadBytes, L, R.length, round, layer, 1);
+    R = xorIntoCopy(R, g);
+    const f = xdlFunctionBytes(S, baseId, salt, nonce, aadBytes, R, L.length, round, layer, 0);
+    L = xorIntoCopy(L, f);
+  }
+  return concatBytes(L, R);
+}
+
+/* XDL을 여러 층 연속 적용한다. 복호화할 때에는 마지막 층부터 역순으로 해제한다. */
+function applyXdlLayer(S, baseId, salt, nonce, aadBytes, data, round, encrypt=true){
+  let out = new Uint8Array(data);
+  if(encrypt){
+    for(let layer=0; layer<KICD_VBC_XDL_LAYERS; layer++){
+      out = xdlLayerOnce(S, baseId, salt, nonce, aadBytes, out, round, layer, true);
+    }
+  }else{
+    for(let layer=KICD_VBC_XDL_LAYERS-1; layer>=0; layer--){
+      out = xdlLayerOnce(S, baseId, salt, nonce, aadBytes, out, round, layer, false);
+    }
+  }
+  return out;
+}
+
+/* VBC 전체 암호화 본체이다. 각 라운드에서 가변 분할 → 블록 내부 AES식 변환 → 블록 순열 → XDL 전역 확산을 수행한다. */
+async function kicdVbcEncryptBytes(S, baseId, salt, nonce, aadBytes, plainBytes){
+  let data = new Uint8Array(plainBytes);
+  const N = data.length;
+  appendProcessTrace(`4. VBC+XDL 본암호화 시작: ${KICD_VBC_ROUNDS} outer rounds × ${KICD_VBC_INNER_ROUNDS} AES-like inner rounds + XDL ${KICD_VBC_XDL_LAYERS}층`);
+  await processYield();
+  for(let round=0; round<KICD_VBC_ROUNDS; round++){
+    const {sizes, perm} = vbcRoundPlan(S, baseId, salt, nonce, aadBytes, N, round);
+    summarizeRoundPlan(round, sizes, perm, "enc");
+    await processYield();
+    // [OPT3] 이 라운드의 모든 블록·내부라운드·스테이지 라운드키를 단일 PRF 호출로 일괄 생성
+    const roundKS = kicdBytes(S, baseId, "VBC-ARK-ROUND", [
+      "ARK-ROUND", salt, nonce, aadBytes, u32be(round), u32be(N)
+    ], N * KICD_VBC_INNER_ROUNDS * 2);
+    let blocks = splitBySizes(data, sizes);
+    { let off = 0; blocks = blocks.map((b, i) => { const r = vbcAesLikeBlockKS(b, round, i, true, roundKS, off); off += b.length * KICD_VBC_INNER_ROUNDS * 2; return r; }); }
+    blocks = applyPermutation(blocks, perm);
+    data = concatBlocks(blocks);
+    appendProcessTrace(`     ├ 내부 VBC: SubBytes → ShiftRows → MixColumns → AddRoundKey 완료 (${data.length}B)`);
+    await processYield();
+    data = applyXdlLayer(S, baseId, salt, nonce, aadBytes, data, round, true);
+    appendProcessTrace(`     └ XDL 전역 확산층: L/R Feistel형 cross-block diffusion 적용 (${data.length}B)`);
+    await processYield();
+  }
+  return data;
+}
+
+/* 암호화의 정확한 역순으로 XDL 해제 → 역순열 → inverse AES식 변환을 수행하여 평문 바이트열을 복원한다. */
+async function kicdVbcDecryptBytes(S, baseId, salt, nonce, aadBytes, cipherBytes){
+  let data = new Uint8Array(cipherBytes);
+  const N = data.length;
+  appendProcessTrace(`5. VBC+XDL 역변환 시작: XDL 해제 후 ${KICD_VBC_ROUNDS} outer rounds를 역순 실행`);
+  await processYield();
+  for(let round=KICD_VBC_ROUNDS-1; round>=0; round--){
+    const {sizes, perm, permutedSizes} = vbcRoundPlan(S, baseId, salt, nonce, aadBytes, N, round);
+    summarizeRoundPlan(round, sizes, perm, "dec");
+    await processYield();
+    data = applyXdlLayer(S, baseId, salt, nonce, aadBytes, data, round, false);
+    appendProcessTrace(`     ├ XDL 역확산층 해제: reverse L/R Feistel 복원 (${data.length}B)`);
+    await processYield();
+    // [OPT3] enc와 동일한 라운드 키스트림을 재생성 (원본 블록 순서·크기 기준 오프셋)
+    const roundKS = kicdBytes(S, baseId, "VBC-ARK-ROUND", [
+      "ARK-ROUND", salt, nonce, aadBytes, u32be(round), u32be(N)
+    ], N * KICD_VBC_INNER_ROUNDS * 2);
+    let blocks = splitBySizes(data, permutedSizes);
+    blocks = invertBlockPermutation(blocks, perm);
+    { let off = 0; blocks = blocks.map((b, i) => { const r = vbcAesLikeBlockKS(b, round, i, false, roundKS, off); off += b.length * KICD_VBC_INNER_ROUNDS * 2; return r; }); }
+    data = concatBlocks(blocks);
+    appendProcessTrace(`     └ 내부 VBC 역라운드: inverse MixColumns → inverse ShiftRows → inverse SubBytes → AddRoundKey 해제`);
+    await processYield();
+  }
+  return data;
+}
+
+/* 암호문뿐 아니라 salt, nonce, AAD, 분할·순열 계획까지 함께 KICD에 넣어 인증 태그를 만든다. */
+function kicdVbcAuthTag(S, baseId, salt, nonce, aadBytes, cipherBytes){
+  const lenBytes = u32be(cipherBytes.length);
+  const plan = vbcPlanBytes(S, baseId, salt, nonce, aadBytes, cipherBytes.length);
+  const planDigest = kicdBytes(S, baseId, "VBC-PLAN-DIGEST", [plan], 32);
+  const context = concatBytes(
+    enc.encode("KICD-VBC-A-AUTH-TAG\0"),
+    salt,
+    enc.encode("\0NONCE\0"),
+    nonce,
+    enc.encode("\0AAD\0"),
+    aadBytes,
+    enc.encode("\0CLEN\0"),
+    lenBytes,
+    enc.encode("\0PLAN\0"),
+    planDigest,
+    enc.encode("\0CIPHER\0"),
+    cipherBytes
+  );
+  return kicdBytes(S, baseId, "VBC-AUTH-TAG", [context], KICD_VBC_TAG_LEN);
+}
+
+/* 화면과 개발자 실험에서 확인할 수 있도록 VBC용 KICD 출력의 일부를 preview 값으로 만든다. */
+function deriveKicdVbcPreviewKeyBytes(S, salt, aadBytes, baseId="3_1"){
+  const context = concatBytes(
+    enc.encode("KICD-VBC-A-PREVIEW\0"),
+    salt,
+    enc.encode("\0AAD\0"),
+    aadBytes,
+    enc.encode("\0BASE\0"),
+    enc.encode(baseId)
+  );
+  return kicdBlockBytes(S, baseId, context, "VBC-A-PREVIEW");
+}
+
+// Dev-lab compatibility wrapper: earlier UI code asks for an XSC/VBC preview digest.
+/* 이전 UI 이름과의 호환을 위해 VBC preview 함수를 그대로 연결한다. */
+function deriveKicdXscPreviewKeyBytes(S, salt, aadBytes, baseId="3_1"){
+  return deriveKicdVbcPreviewKeyBytes(S, salt, aadBytes, baseId);
+}
+
+
+/* ============================================================
+   2-1. Visible process trace
+   ─────────────────────────────────────────────────────────────
+   암호화/복호화 내부 과정을 오른쪽 패널에 요약 표시한다.
+   실제 비밀 S 전체나 라운드키 원문은 노출하지 않고, 구조·길이·일부 prefix만 보여준다.
+============================================================ */
+let processTraceLines = [];
+
+/* 오른쪽 과정 로그 출력창 요소를 가져온다. */
+function processBoxEl(){ return document.getElementById("processBox"); }
+
+/* 긴 암호 연산 중 브라우저가 화면을 한 번 갱신할 시간을 준다. */
+function processYield(){
+  return new Promise(resolve => requestAnimationFrame(() => resolve()));
+}
+
+/* 이전 과정 로그를 지우고 새 실행의 제목부터 기록한다. */
+function resetProcessTrace(title="과정 로그"){
+  processTraceLines = [];
+  appendProcessTrace("[" + title + "]");
+}
+
+/* 암호화·복호화의 현재 단계를 과정 로그에 한 줄씩 추가한다. */
+function appendProcessTrace(line=""){
+  processTraceLines.push(line);
+  const box = processBoxEl();
+  if(box){
+    box.textContent = processTraceLines.join("\n");
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+/* 현재 쌓인 과정 로그 전체를 복사용 문자열로 반환한다. */
+function getProcessTraceText(){
+  return processTraceLines.length ? processTraceLines.join("\n") : "아직 실행된 과정이 없습니다.";
+}
+
+/* 긴 바이트열 전체를 노출하지 않고 앞부분 몇 바이트만 16진수로 보여준다. */
+function bytePreview(bytes, max=8){
+  if(!bytes) return "—";
+  const head = bytesToHex(bytes.slice(0, Math.min(max, bytes.length)));
+  return head + (bytes.length > max ? "..." : "") + ` (${bytes.length}B)`;
+}
+
+/* 긴 배열의 앞부분만 잘라 화면에 표시한다. */
+function arrayPreview(arr, max=10){
+  if(!arr || !arr.length) return "[]";
+  const head = arr.slice(0, Math.min(max, arr.length)).join(",");
+  return "[" + head + (arr.length > max ? ",..." : "") + "]";
+}
+
+/* 각 VBC 라운드의 블록 크기와 순열을 사람이 읽기 쉬운 로그로 정리한다. */
+function summarizeRoundPlan(round, sizes, perm, mode="enc"){
+  const total = sizes.reduce((a,b)=>a+b,0);
+  const permutedSizes = perm.map(i => sizes[i]);
+  const arrow = mode === "dec" ? "복원" : "재배열";
+  appendProcessTrace(
+    `  R${round+1}: ${sizes.length}개 블록 / 총 ${total}B / sizes=${arrayPreview(sizes)} / ${arrow}=${arrayPreview(permutedSizes)}`
+  );
+}
+
+/* 평문 문자열을 바이트열로 바꾸고 salt·nonce를 생성한 뒤 VBC-XDL 암호화와 인증 태그 생성을 수행하여 최종 패킷을 만든다. */
+async function encryptText(plainText, S, baseId="3_1"){
+  const salt = crypto.getRandomValues(new Uint8Array(OPAQUE_SALT_LEN));
+  const nonce = crypto.getRandomValues(new Uint8Array(OPAQUE_NONCE_LEN));
+  const aadBytes = fixedPacketAadBytes();
+  const plainBytes = enc.encode(plainText);
+
+  appendProcessTrace(`1. 평문 UTF-8 인코딩: ${plainBytes.length}B`);
+  appendProcessTrace(`2. 공개 난수 생성: salt=${bytePreview(salt)} / nonce=${bytePreview(nonce)}`);
+  appendProcessTrace(`3. KICD master/session seed 생성: S, K0=${baseId}, salt, nonce, AAD, N을 결합`);
+  await processYield();
+
+  beginVbcSession(S, baseId, salt, nonce, aadBytes, plainBytes.length);
+  try{
+    const cipherBytes = await kicdVbcEncryptBytes(S, baseId, salt, nonce, aadBytes, plainBytes);
+    appendProcessTrace(`5. 본문 암호화 완료: VBC+XDL ciphertext=${bytePreview(cipherBytes)}`);
+    await processYield();
+    const tag = kicdVbcAuthTag(S, baseId, salt, nonce, aadBytes, cipherBytes);
+    appendProcessTrace(`6. KICD 인증 태그 생성: VBC plan + XDL plan + ciphertext 결합, tag=${bytePreview(tag)}`);
+    await processYield();
+    const packet = encodeOpaquePacket(salt, nonce, concatBytes(cipherBytes, tag));
+    appendProcessTrace(`7. 암호문 패킷 구성: KVB1 내부 헤더 → 의사난수 마스킹 → K/I/C/D 스텔스 마커 삽입`);
+    await processYield();
+    appendProcessTrace(`완료: 최종 패킷 길이 ${packet.length}자`);
+    return packet;
+  }finally{
+    endVbcSession();
+  }
+}
+
+/* 패킷을 분해하고 동일한 KICD 값을 재생성한 뒤 인증 태그를 먼저 검증하고, 통과한 경우에만 VBC-XDL 역변환을 수행한다. */
+async function decryptText(packetToken, S, baseId="3_1"){
+  appendProcessTrace(`1. 암호문 패킷 입력: ${packetToken.trim().length}자`);
+  const packet = parseOpaquePacket(packetToken);
+  appendProcessTrace(`2. 스텔스 마커 제거 + 패킷 마스크 해제: salt=${bytePreview(packet.salt)} / nonce=${bytePreview(packet.nonce)}`);
+  if(packet.cipher.length < KICD_VBC_TAG_LEN){
+    throw new Error("암호문 패킷이 너무 짧습니다.");
+  }
+  const cipherBytes = packet.cipher.slice(0, packet.cipher.length - KICD_VBC_TAG_LEN);
+  const tag = packet.cipher.slice(packet.cipher.length - KICD_VBC_TAG_LEN);
+  appendProcessTrace(`3. ciphertext/tag 분리: ciphertext=${bytePreview(cipherBytes)} / tag=${bytePreview(tag)}`);
+  appendProcessTrace(`4. KICD master/session seed 재생성: S, K0=${baseId}, salt, nonce, AAD, N을 결합`);
+  await processYield();
+  beginVbcSession(S, baseId, packet.salt, packet.nonce, packet.aadBytes, cipherBytes.length);
+  try{
+    const expectedTag = kicdVbcAuthTag(S, baseId, packet.salt, packet.nonce, packet.aadBytes, cipherBytes);
+    appendProcessTrace(`4-1. 인증 태그 재계산: expected=${bytePreview(expectedTag)}`);
+    await processYield();
+    if(!constantTimeEqual(tag, expectedTag)){
+      appendProcessTrace(`실패: 인증 태그 불일치 — 복호화 중단`);
+      throw new Error("KICD-VBC 인증 태그가 일치하지 않습니다. 암호문이 변조되었거나 S 토큰이 틀렸습니다.");
+    }
+    appendProcessTrace(`4-2. 인증 태그 일치 — VBC+XDL 역변환 진행`);
+    await processYield();
+    const plainBytes = await kicdVbcDecryptBytes(S, baseId, packet.salt, packet.nonce, packet.aadBytes, cipherBytes);
+    appendProcessTrace(`6. 평문 바이트 복원: ${plainBytes.length}B → UTF-8 디코딩`);
+    appendProcessTrace(`완료: 복호화 성공`);
+    return dec.decode(plainBytes);
+  }finally{
+    endVbcSession();
+  }
+}
+
+/* ============================================================
+   3. 3D knot curves and canvas report
+============================================================ */
+
+/* 기준 매듭 후보별 시각화 매개변수이다. 실제 암호 키라기보다 K0 선택과 화면 렌더링에 사용된다. */
+const KNOT_PRESETS = [
+  // /knottest 전용 unknot. 일반 암호화 K0 무작위 선택에서는 제외한다.
+  {id:"0_1", name:"unknot 0_1", crossing:0, p:1, q:1, R:2.15, tube:0.05, mod:0.00, twist:0.00, phase:0.00},
+
+  // 같은 교차수 안에서도 여러 기약매듭 후보를 둔다.
+  // p,q는 표시용 닫힌 곡선의 기본 감김이며, mod/twist/phase가 후보별 형태 차이를 만든다.
+  {id:"3_1", name:"prime knot 3_1", crossing:3, p:2, q:3, R:2.00, tube:0.65, mod:0.00, twist:0.00, phase:0.00},
+  {id:"4_1", name:"prime knot 4_1", crossing:4, p:3, q:4, R:2.02, tube:0.58, mod:0.13, twist:0.10, phase:0.40},
+
+  {id:"5_1", name:"prime knot 5_1", crossing:5, p:2, q:5, R:2.05, tube:0.58, mod:0.06, twist:0.04, phase:0.20},
+  {id:"5_2", name:"prime knot 5_2", crossing:5, p:3, q:5, R:2.03, tube:0.55, mod:0.18, twist:0.13, phase:1.10},
+
+  {id:"6_1", name:"prime knot 6_1", crossing:6, p:3, q:4, R:2.06, tube:0.54, mod:0.20, twist:0.12, phase:0.70},
+  {id:"6_2", name:"prime knot 6_2", crossing:6, p:4, q:5, R:2.08, tube:0.52, mod:0.16, twist:0.18, phase:1.60},
+  {id:"6_3", name:"prime knot 6_3", crossing:6, p:3, q:7, R:2.09, tube:0.50, mod:0.22, twist:0.15, phase:2.30},
+
+  {id:"7_1", name:"prime knot 7_1", crossing:7, p:2, q:7, R:2.10, tube:0.52, mod:0.05, twist:0.03, phase:0.10},
+  {id:"7_2", name:"prime knot 7_2", crossing:7, p:3, q:7, R:2.10, tube:0.50, mod:0.17, twist:0.12, phase:0.80},
+  {id:"7_3", name:"prime knot 7_3", crossing:7, p:4, q:7, R:2.12, tube:0.48, mod:0.14, twist:0.19, phase:1.40},
+  {id:"7_4", name:"prime knot 7_4", crossing:7, p:5, q:7, R:2.13, tube:0.47, mod:0.21, twist:0.16, phase:2.10},
+  {id:"7_5", name:"prime knot 7_5", crossing:7, p:3, q:8, R:2.14, tube:0.46, mod:0.24, twist:0.11, phase:2.80},
+  {id:"7_6", name:"prime knot 7_6", crossing:7, p:4, q:9, R:2.15, tube:0.45, mod:0.18, twist:0.21, phase:3.40},
+  {id:"7_7", name:"prime knot 7_7", crossing:7, p:5, q:9, R:2.16, tube:0.44, mod:0.26, twist:0.17, phase:4.00},
+
+  {id:"8_1", name:"prime knot 8_1", crossing:8, p:3, q:8, R:2.16, tube:0.46, mod:0.20, twist:0.15, phase:0.50},
+  {id:"8_2", name:"prime knot 8_2", crossing:8, p:4, q:9, R:2.17, tube:0.45, mod:0.22, twist:0.18, phase:1.20},
+  {id:"8_3", name:"prime knot 8_3", crossing:8, p:5, q:8, R:2.18, tube:0.44, mod:0.19, twist:0.22, phase:2.00},
+  {id:"8_4", name:"prime knot 8_4", crossing:8, p:5, q:11, R:2.19, tube:0.43, mod:0.25, twist:0.20, phase:2.70},
+  {id:"8_5", name:"prime knot 8_5", crossing:8, p:4, q:11, R:2.20, tube:0.42, mod:0.28, twist:0.16, phase:3.50},
+  {id:"8_6", name:"prime knot 8_6", crossing:8, p:6, q:11, R:2.21, tube:0.41, mod:0.23, twist:0.24, phase:4.20}
+];
+
+/* 기준 매듭 ID에 해당하는 시각화 매개변수를 찾아 반환한다. */
+function knotPreset(baseId){
+  return KNOT_PRESETS.find(k => k.id === baseId) || KNOT_PRESETS[0];
+}
+
+/* 기준 매듭 ID를 화면에 표시할 이름으로 바꾼다. */
+function baseKnotName(baseId){
+  const k = knotPreset(baseId);
+  if(k.id === "0_1") return "unknot 0_1";
+  const crossingText = k.crossing ? `, 교차수 ${k.crossing}` : "";
+  return `기약매듭 ${k.id}${crossingText}`;
+}
+
+/* 매듭 preset의 p, q, 반지름, 꼬임값을 이용해 기준 매듭 K0의 3차원 점열을 만든다. */
+function makeBaseKnot(baseId="3_1", samples=900){
+  const x=[], y=[], z=[];
+  if(baseId === "0_1"){
+    for(let i=0;i<=samples;i++){
+      const th = 2*Math.PI*(i%samples)/samples;
+      const wobble = 0.035*Math.sin(3*th);
+      x.push((2.35 + wobble)*Math.cos(th));
+      y.push((2.35 + wobble)*Math.sin(th));
+      z.push(0.10*Math.sin(2*th));
+    }
+    return {x,y,z};
+  }
+  const cfg = knotPreset(baseId);
+  const p=cfg.p, q=cfg.q, R=cfg.R, tube=cfg.tube;
+  const mod=cfg.mod || 0, twist=cfg.twist || 0, phase=cfg.phase || 0;
+  for(let i=0;i<=samples;i++){
+    const th = 2*Math.PI*(i%samples)/samples;
+    const radialBend = mod*Math.cos((q-p)*th + phase) + twist*Math.cos((p+q)*th - phase);
+    const angularBend = 0.09*Math.sin((p+1)*th + phase);
+    const localTube = tube + radialBend;
+    const phi = p*th + angularBend;
+    x.push((R + localTube*Math.cos(q*th + phase))*Math.cos(phi));
+    y.push((R + localTube*Math.cos(q*th + phase))*Math.sin(phi));
+    z.push(localTube*Math.sin(q*th + phase) + twist*Math.sin((q+2)*th));
+  }
+  return {x,y,z};
+}
+
+const baseCurveLengthCache = new Map();
+
+/* 3차원 점열을 따라 인접 점 사이 거리를 더하여 곡선의 전체 길이를 계산한다. */
+function curveArcLength(curve){
+  if(!curve || !curve.x || curve.x.length < 2) return 0;
+  let total = 0;
+  for(let i=0;i<curve.x.length-1;i++){
+    const dx = curve.x[i+1] - curve.x[i];
+    const dy = curve.y[i+1] - curve.y[i];
+    const dz = curve.z[i+1] - curve.z[i];
+    total += Math.hypot(dx, dy, dz);
+  }
+  return total;
+}
+
+/* 기준 매듭이 가져야 할 목표 곡선 길이를 계산하고 캐시에 저장한다. */
+function baseCurveTargetLength(baseId, samples){
+  const key = `${baseId}|${samples}`;
+  if(baseCurveLengthCache.has(key)) return baseCurveLengthCache.get(key);
+  const base = makeBaseKnot(baseId, samples);
+  const L = curveArcLength(base);
+  baseCurveLengthCache.set(key, L);
+  return L;
+}
+
+/* 시각적 변형 뒤에도 곡선 길이가 지나치게 달라지지 않도록 전체 크기를 보정한다. */
+function enforceCurveLength(curve, baseId, samples){
+  const target = baseCurveTargetLength(baseId, samples);
+  const current = curveArcLength(curve);
+  if(!(target > 0) || !(current > 0)) return curve;
+  const scale = target / current;
+  for(let i=0;i<curve.x.length;i++){
+    curve.x[i] *= scale;
+    curve.y[i] *= scale;
+    curve.z[i] *= scale;
+  }
+  curve.arcLength = target;
+  curve.arcScale = scale;
+  return curve;
+}
+
+/* 닫힌 곡선 위 두 위치의 순환 거리를 계산한다. */
+function circularDistance(a,b){
+  return Math.atan2(Math.sin(a-b), Math.cos(a-b));
+}
+
+/* 자명매듭에 S의 변형 흔적을 시각적으로 입혀도 전체 곡선은 닫힌 고리로 유지되는지 확인하는 테스트용 곡선을 만든다. */
+function transformedUnknotTest(S, samples=1600){
+  const {reduced} = freeReduce(S);
+  const work = reduced.length ? reduced : S;
+  const x=[], y=[], z=[];
+  const m = Math.max(1, work.length);
+
+  for(let i=0;i<=samples;i++){
+    const th = 2*Math.PI*(i%samples)/samples;
+    let radial = 0.0;
+    let thetaShift = 0.0;
+    let zShift = 0.10*Math.sin(2*th);
+
+    for(let j=0;j<work.length;j++){
+      const move = work[j];
+      const center = 2*Math.PI*j/m;
+      const width = (move.T===1 ? 1.20 : (move.T===2 ? 1.00 : 0.92)) * 2*Math.PI/m * 2.15;
+      const dist = circularDistance(th, center);
+      const u = dist / Math.max(1e-6, width);
+      const env = Math.exp(-0.5*u*u);
+      const phase = (move.L % 360)*Math.PI/180;
+      const sign = move.D;
+
+      if(move.T === 1){
+        // RⅠ: 원 위에 눈에 띄는 작은 고리/말림을 만든다.
+        radial += sign * 0.50 * env * Math.cos(3.4*u + phase);
+        thetaShift += sign * 0.20 * env * Math.sin(2.6*u - phase);
+        zShift += sign * 0.82 * env * Math.sin(4.2*u + phase);
+      }else if(move.T === 2){
+        // RⅡ: 두 가닥이 교차하는 듯한 위아래 흔들림을 크게 준다.
+        radial += sign * 0.36 * env * Math.sin(4.0*u + phase);
+        thetaShift += sign * 0.16 * env * Math.cos(3.3*u - phase);
+        zShift += sign * 0.74 * env * Math.cos(5.0*u + 0.5*phase);
+      }else{
+        // RⅢ: 세 가닥이 미끄러지는 느낌의 비틀림.
+        radial += sign * 0.28 * env * Math.sin(5.0*u - phase);
+        thetaShift += sign * 0.34 * env;
+        zShift += sign * 0.68 * env * Math.sin(6.2*u + phase);
+      }
+    }
+
+    const R = 2.30 + radial + 0.05*Math.sin(5*th);
+    const phi = th + thetaShift;
+    x.push(R*Math.cos(phi));
+    y.push(R*Math.sin(phi));
+    z.push(zShift);
+  }
+
+  return enforceCurveLength({x,y,z,work,cancel:0}, "0_1", samples);
+}
+
+/* S의 종류·방향·위치를 3차원 곡선의 국소 변형으로 반영하여 복잡하게 변형된 매듭 시각화를 만든다. */
+function transformedKnotObfuscated(S, baseId="3_1", samples=1600){
+  const {reduced} = freeReduce(S);
+  const work = reduced.length ? reduced : S;
+
+  /* 시각적 난독화 전용 렌더링:
+     원본 기준 매듭의 형태가 쉽게 추론되지 않도록,
+     최종 매듭은 base torus knot를 변형하는 대신 sequence 기반 seed로 생성한
+     폐곡선 scribble/blob 위에 Reidemeister 이동의 국소 왜곡을 얹어서 그린다.
+     암호 알고리즘(S/KICD/VBC/XDL)에는 전혀 영향을 주지 않는다. */
+  const seedBytes = sequenceBytes(work, baseId);
+  let seed = seed32FromBytes(seedBytes, 0x6B545247) >>> 0;
+  function rnd(){
+    seed ^= (seed << 13) >>> 0;
+    seed ^= seed >>> 17;
+    seed ^= (seed << 5) >>> 0;
+    seed >>>= 0;
+    return seed / 4294967296;
+  }
+
+  const harmonicCount = Math.min(18, Math.max(9, 6 + Math.floor(work.length / 18)));
+  const hx=[], hy=[], hz=[];
+  for(let i=0;i<harmonicCount;i++){
+    hx.push({
+      f: 2 + Math.floor(rnd()*11),
+      a: 0.28 + 0.42*rnd(),
+      p: 2*Math.PI*rnd()
+    });
+    hy.push({
+      f: 2 + Math.floor(rnd()*11),
+      a: 0.28 + 0.42*rnd(),
+      p: 2*Math.PI*rnd()
+    });
+    hz.push({
+      f: 1 + Math.floor(rnd()*9),
+      a: 0.14 + 0.28*rnd(),
+      p: 2*Math.PI*rnd()
+    });
+  }
+
+  const x=[], y=[], z=[];
+  const m = Math.max(1, work.length);
+  for(let i=0;i<=samples;i++){
+    const th = 2*Math.PI*(i%samples)/samples;
+    let X = 0, Y = 0, Z = 0;
+
+    for(let k=0;k<harmonicCount;k++){
+      X += hx[k].a * Math.cos(hx[k].f*th + hx[k].p);
+      Y += hy[k].a * Math.sin(hy[k].f*th + hy[k].p);
+      Z += hz[k].a * Math.sin(hz[k].f*th + hz[k].p);
+    }
+
+    /* 밀집된 실뭉치 느낌을 위해 원형 중심을 따라 흐르되,
+       반지름과 위상에 다층 wobble을 준다. */
+    const ring = 1.75 + 0.24*Math.sin(5*th + 0.7) + 0.15*Math.cos(9*th - 0.9);
+    X = 0.62*X + ring*Math.cos(th + 0.35*Math.sin(4*th));
+    Y = 0.62*Y + ring*Math.sin(th + 0.30*Math.cos(3*th));
+    Z = 0.80*Z + 0.32*Math.sin(7*th + 0.5) + 0.18*Math.cos(11*th - 0.3);
+
+    for(let j=0;j<work.length;j++){
+      const move = work[j];
+      const center = 2*Math.PI*j/m;
+      const width = (move.T===1 ? 1.05 : (move.T===2 ? 0.82 : 0.74)) * 2*Math.PI/m * 1.8;
+      const dist = circularDistance(th, center);
+      const u = dist / Math.max(1e-6, width);
+      const env = Math.exp(-0.5*u*u);
+      const phase = (move.L % 360)*Math.PI/180;
+      const sign = move.D;
+
+      if(move.T === 1){
+        /* RⅠ: 부드러운 모래시계/엉킨 실 고리 */
+        const halo = Math.exp(-0.5*(u/1.35)*(u/1.35));
+        const waveA = Math.sin(3.0*u + phase);
+        const waveB = Math.cos(5.2*u - 0.6*phase);
+        X += sign*(0.26*env*Math.cos(phase) + 0.18*halo*waveA);
+        Y += sign*(0.26*env*Math.sin(phase) + 0.18*halo*waveB);
+        Z += sign*(0.28*env*Math.sin(2.2*u + phase) + 0.08*halo*Math.sin(9*u + phase));
+      }else if(move.T === 2){
+        /* RⅡ: 교차쌍 느낌의 이중 흔들림 */
+        X += sign*0.16*env*Math.cos(4.4*u + phase);
+        Y += sign*0.16*env*Math.sin(4.4*u + phase + 0.8);
+        Z += sign*0.14*env*Math.cos(7.0*u - phase);
+      }else{
+        /* RⅢ: 세 가닥이 스치듯 미끄러지는 비틀림 */
+        X += sign*0.12*env*Math.sin(3.2*u + phase);
+        Y += sign*0.12*env*Math.cos(3.8*u - 0.7*phase);
+        Z += sign*0.20*env*Math.sin(5.4*u + 0.5*phase);
+      }
+    }
+
+    x.push(X); y.push(Y); z.push(Z);
+  }
+
+  let maxR = 1e-6;
+  for(let i=0;i<x.length;i++){
+    const r = Math.hypot(x[i], y[i], 0.75*z[i]);
+    if(r > maxR) maxR = r;
+  }
+  const scale = 3.15 / maxR;
+  for(let i=0;i<x.length;i++){
+    x[i] *= scale;
+    y[i] *= scale;
+    z[i] *= 0.92*scale;
+  }
+
+  return enforceCurveLength({x,y,z,work,cancel:0}, baseId, samples);
+}
+
+
+/* 이전 방식의 비교적 단순한 매듭 변형 렌더러이다. */
+function transformedKnotClassic(S, baseId="3_1", samples=900){
+  const {reduced, cancel} = freeReduce(S);
+  const work = reduced.length ? reduced : S;
+
+  const x=[], y=[], z=[];
+  const cfg = knotPreset(baseId);
+  const p=cfg.p, q=cfg.q, R=cfg.R;
+  const baseTube=cfg.tube;
+  const baseMod=cfg.mod || 0, baseTwist=cfg.twist || 0, basePhase=cfg.phase || 0;
+  const m = Math.max(1, work.length);
+
+  for(let i=0;i<=samples;i++){
+    const th = 2*Math.PI*(i%samples)/samples;
+    let radial = 0, zShift = 0, phaseShift = 0;
+
+    for(let j=0;j<work.length;j++){
+      const move = work[j];
+      const center = 2*Math.PI*j/m;
+      const width = 0.65*2*Math.PI/m;
+      const dist = circularDistance(th, center);
+      const bump = Math.exp(-0.5*(dist/width)*(dist/width));
+      const phase = (move.L % 360)*Math.PI/180;
+      const sign = move.D;
+
+      if(move.T === 1){
+        const amp = 0.30*sign, freq=5;
+        radial += amp*bump*Math.cos(freq*th + phase);
+        zShift += 0.42*amp*bump*Math.sin(freq*th + phase);
+        phaseShift += 0.12*amp*bump*Math.sin(2*freq*th + phase);
+      }else if(move.T === 2){
+        const amp = 0.32*sign, freq=4;
+        radial += amp*bump*Math.sin(freq*th + phase);
+        zShift += 0.35*amp*bump*Math.sin(2*freq*th + phase);
+      }else{
+        const amp = 0.50*sign, freq=3;
+        phaseShift += 0.40*amp*bump;
+        zShift += amp*bump*Math.cos(freq*th + phase);
+        radial += 0.18*amp*bump*Math.sin(freq*th + phase);
+      }
+    }
+
+    const baseBend = baseMod*Math.cos((q-p)*th + basePhase) + baseTwist*Math.cos((p+q)*th - basePhase);
+    const angularBend = 0.09*Math.sin((p+1)*th + basePhase);
+    const tube = baseTube + baseBend + radial;
+    const phi = q*th + basePhase + phaseShift;
+    const theta = p*th + angularBend;
+    x.push((R + tube*Math.cos(phi))*Math.cos(theta));
+    y.push((R + tube*Math.cos(phi))*Math.sin(theta));
+    z.push(tube*Math.sin(phi) + baseTwist*Math.sin((q+2)*th) + zShift);
+  }
+
+  return enforceCurveLength({x,y,z,work,cancel}, baseId, samples);
+}
+
+/* 현재 설정에 맞는 매듭 변형 렌더러를 선택하고 결과 곡선을 만든다. */
+function transformedKnot(S, baseId="3_1", samples=null){
+  if(baseId === "0_1"){
+    return transformedUnknotTest(S, samples || KNOT_VISUAL_SAMPLES);
+  }
+  if(knotRenderMode === "classic"){
+    return transformedKnotClassic(S, baseId, samples || 900);
+  }
+  return transformedKnotObfuscated(S, baseId, samples || KNOT_VISUAL_SAMPLES);
+}
+
+/* RⅠ, RⅡ, RⅢ가 적용된 위치 주변을 색으로 강조할 구간으로 계산한다. */
+function highlightRanges(work, samples=1800, widthRatio=0.012){
+  const ranges = {1:[],2:[],3:[]};
+  if(!work.length) return ranges;
+  const width = Math.max(6, Math.floor(samples*widthRatio));
+  for(let j=0;j<work.length;j++){
+    const center = Math.floor(samples*j/work.length);
+    ranges[work[j].T].push([Math.max(0,center-width), Math.min(samples,center+width)]);
+  }
+  return ranges;
+}
+
+/* 3차원 점을 현재 회전각과 확대율에 맞춰 2차원 캔버스 좌표로 투영한다. */
+function projectPoint(px,py,pz, rect){
+  const rotX = viewRotX, rotY = viewRotY;
+  const cx = Math.cos(rotY), sx = Math.sin(rotY);
+  const x1 = px*cx - pz*sx;
+  const z1 = px*sx + pz*cx;
+  const cy = Math.cos(rotX), sy = Math.sin(rotX);
+  const y1 = py*cy - z1*sy;
+  const z2 = py*sy + z1*cy;
+
+  const scale = Math.min(rect.w, rect.h)*0.17*viewZoom;
+  return {
+    x: rect.x + rect.w/2 + x1*scale,
+    y: rect.y + rect.h/2 - y1*scale,
+    d: z2
+  };
+}
+
+/* 계산된 3차원 매듭 곡선을 캔버스에 그리고 변형 위치를 종류별 색으로 표시한다. */
+function drawCurve(ctx, curve, rect, title, work=null, highlight=false){
+  ctx.save();
+  ctx.strokeStyle = "rgba(21,32,46,.9)";
+  ctx.lineWidth = 1;
+  for(let i=0;i<6;i++){
+    const yy = rect.y + rect.h*(i+1)/7;
+    ctx.beginPath(); ctx.moveTo(rect.x+20, yy); ctx.lineTo(rect.x+rect.w-20, yy); ctx.stroke();
+  }
+
+  function traceSmooth(start,end){
+    const pts = [];
+    for(let i=start;i<=end;i++) pts.push(projectPoint(curve.x[i], curve.y[i], curve.z[i], rect));
+    if(!pts.length) return;
+    if(pts.length === 1){ ctx.moveTo(pts[0].x, pts[0].y); return; }
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for(let i=1;i<pts.length-1;i++){
+      const mx = (pts[i].x + pts[i+1].x)/2;
+      const my = (pts[i].y + pts[i+1].y)/2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    const last = pts[pts.length-1], prev = pts[pts.length-2];
+    ctx.quadraticCurveTo(prev.x, prev.y, last.x, last.y);
+  }
+
+  function drawRange(start,end,color,lw){
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    traceSmooth(start,end);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "rgba(232,238,247,.55)";
+  ctx.lineWidth = 1.15;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  traceSmooth(0, curve.x.length-1);
+  ctx.stroke();
+
+  if(highlight && work){
+    const ranges = highlightRanges(work, curve.x.length-1);
+    const colors = {1:"#ff5d6c", 2:"#5ddb8e", 3:"#58a6ff"};
+    for(const T of [1,2,3]){
+      for(const [s,e] of ranges[T]) drawRange(s,e,colors[T],3.4);
+    }
+  }
+
+  ctx.fillStyle = "#e8eef7";
+  ctx.font = "600 10.5px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(title, rect.x + rect.w/2, rect.y + 22);
+
+  ctx.strokeStyle = "#1e2a3a";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(rect.x+4, rect.y+4, rect.w-8, rect.h-8);
+  ctx.restore();
+}
+
+
+/* 캔버스 안에 제목과 상태 정보를 담은 작은 설명 패널을 그린다. */
+function drawInfoPanel(ctx, rect, title, lines, kind="neutral"){
+  ctx.save();
+  ctx.strokeStyle = "#1e2a3a";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(rect.x+4, rect.y+4, rect.w-8, rect.h-8);
+
+  ctx.fillStyle = "#e8eef7";
+  ctx.font = "600 10.5px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(title, rect.x + rect.w/2, rect.y + 24);
+
+  const color = kind === "ok" ? "#5ddb8e" : (kind === "bad" ? "#ff5d6c" : "#36e0c8");
+  ctx.fillStyle = color;
+  ctx.font = "700 22px ui-monospace, monospace";
+  ctx.fillText(kind === "ok" ? "일치" : (kind === "bad" ? "불일치" : "검산"), rect.x + rect.w/2, rect.y + 76);
+
+  ctx.textAlign = "left";
+  ctx.font = "9.5px ui-monospace, monospace";
+  ctx.fillStyle = "#8a9bb3";
+  let y = rect.y + 116;
+  for(const line of lines){
+    ctx.fillText(line, rect.x + 22, y);
+    y += 18;
+  }
+  ctx.restore();
+}
+
+
+/* 매듭 숨기기 상태일 때 실제 곡선 대신 안내 패널을 그린다. */
+function drawHiddenKnotPanel(ctx, rect, title, subtitle="매듭 보이기 버튼이 꺼져 있습니다."){
+  ctx.save();
+  ctx.strokeStyle = "#1e2a3a";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+
+  ctx.fillStyle = "#e8eef7";
+  ctx.font = "600 10.5px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(title, rect.x + rect.w/2, rect.y + 22);
+
+  ctx.fillStyle = "#54657d";
+  ctx.font = "10.5px ui-monospace, monospace";
+  ctx.fillText("매듭 숨김", rect.x + rect.w/2, rect.y + rect.h/2 - 6);
+  ctx.font = "9.5px ui-monospace, monospace";
+  ctx.fillText(subtitle, rect.x + rect.w/2, rect.y + rect.h/2 + 17);
+  ctx.restore();
+}
+
+/* 현재 모드에 맞춰 기준 매듭, 변형 매듭, 순서열 정보, 검산값을 한 화면에 종합하여 그린다. */
+function drawReport(S, view="encrypt", statusText="", baseId=currentBaseId || "3_1", updateChecksum=true){
+  currentS = S;
+  currentBaseId = baseId;
+  currentView = view;
+  currentViewStatus = statusText || "";
+
+  const canvas = document.getElementById("stageCanvas");
+  const stage = document.getElementById("stage");
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = stage.clientWidth*dpr;
+  canvas.height = stage.clientHeight*dpr;
+  canvas.style.width = stage.clientWidth + "px";
+  canvas.style.height = stage.clientHeight + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  const W = stage.clientWidth, H = stage.clientHeight;
+  ctx.clearRect(0,0,W,H);
+
+  const topPad = 58;
+  const bottomPad = 54;
+  const gap = 14;
+
+  const stateForCache = modeState[view];
+  let base, final;
+  if(stateForCache && stateForCache.S === S && stateForCache.baseId === baseId && stateForCache.renderMode === knotRenderMode && stateForCache.baseCurve && stateForCache.finalCurve){
+    base = stateForCache.baseCurve;
+    final = stateForCache.finalCurve;
+  }else{
+    base = makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES);
+    final = transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES);
+    if(stateForCache && stateForCache.S === S && stateForCache.baseId === baseId){
+      stateForCache.baseCurve = base;
+      stateForCache.finalCurve = final;
+      stateForCache.renderMode = knotRenderMode;
+    }
+  }
+  const anim = activeAnimationFor(view, S, baseId);
+  const animPrefix = anim ? anim.steps[anim.currentIndex] : null;
+  const animCurve = anim ? getAnimatedCurveForPrefix(S, baseId, animPrefix, anim.curveCache) : null;
+  const animWork = anim && animPrefix > 0 ? S.slice(0, animPrefix) : [];
+  currentWork = animCurve && animCurve.work ? animCurve.work : final.work;
+
+  if(view === "decrypt"){
+    const panelW = (W - gap*3)/2;
+    const panelH = H - topPad - bottomPad;
+    const rects = [
+      {x:gap, y:topPad, w:panelW, h:panelH},
+      {x:gap*2+panelW, y:topPad, w:panelW, h:panelH}
+    ];
+
+    const decCurve = anim ? animCurve : base;
+    const decTitle = anim
+      ? (animPrefix === 0 ? "풀기 완료: 기준 매듭" : `풀리는 과정 (${S.length - animPrefix}/${S.length})`)
+      : "기준 매듭";
+    const decWork = anim ? (animCurve.work || animWork) : null;
+
+    if(showKnots){
+      drawCurve(ctx, final, rects[0], "암호화된 매듭", final.work, true);
+      drawCurve(ctx, decCurve, rects[1], decTitle, decWork, !!(anim && animPrefix > 0));
+    }else{
+      drawHiddenKnotPanel(ctx, rects[0], "암호화된 매듭");
+      drawHiddenKnotPanel(ctx, rects[1], decTitle);
+    }
+
+    ctx.fillStyle = "#8a9bb3";
+    ctx.font = "9.5px ui-monospace, monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(anim
+      ? "복호화 화면: 재생 버튼으로 S(K0)가 단계적으로 풀리며 기준 매듭으로 돌아간다."
+      : "복호화 화면: 평소에는 결과 매듭만 표시하고, 재생 버튼을 누르면 풀리는 과정을 보여준다.", 18, H-22);
+  }
+  else if(view === "verify"){
+    const panelW = (W - gap*4)/3;
+    const panelH = H - topPad - bottomPad;
+    const rects = [
+      {x:gap, y:topPad, w:panelW, h:panelH},
+      {x:gap*2+panelW, y:topPad, w:panelW, h:panelH},
+      {x:gap*3+panelW*2, y:topPad, w:panelW, h:panelH}
+    ];
+
+    if(showKnots){
+      drawCurve(ctx, base, rects[0], "기준 매듭", null, false);
+      drawCurve(ctx, final, rects[1], "제출된 순서열 결과 S(K0)", final.work, true);
+    }else{
+      drawHiddenKnotPanel(ctx, rects[0], "기준 매듭");
+      drawHiddenKnotPanel(ctx, rects[1], "제출된 순서열 결과 S(K0)");
+    }
+
+    const isMismatch = statusText.includes("불일치");
+    const isMatch = statusText.includes("일치") && !isMismatch;
+    const kind = isMatch ? "ok" : (isMismatch ? "bad" : "neutral");
+    const lines = statusText ? statusText.split("\n").slice(0, 10) : [
+      "S 토큰을 Reidemeister 순서열로 복원한다.",
+      "로컬 검산값 C를 다시 계산한다.",
+      "계산된 C와 기대 C를 비교한다."
+    ];
+    drawInfoPanel(ctx, rects[2], "로컬 검산값 검증", lines, kind);
+
+    ctx.fillStyle = "#8a9bb3";
+    ctx.font = "9.5px ui-monospace, monospace";
+    ctx.textAlign = "left";
+    ctx.fillText("검증 화면: 제출된 순서열, 계산된 C, 비교 결과만 표시한다.", 18, H-22);
+  }
+  else{
+    const panelW = (W - gap*4)/3;
+    const panelH = H - topPad - bottomPad;
+    const rects = [
+      {x:gap, y:topPad, w:panelW, h:panelH},
+      {x:gap*2+panelW, y:topPad, w:panelW, h:panelH},
+      {x:gap*3+panelW*2, y:topPad, w:panelW, h:panelH}
+    ];
+
+    const encCurve = anim ? animCurve : final;
+    const encTitle = "암호화된 매듭";
+    const encWork = anim ? (animCurve.work || animWork) : final.work;
+
+    if(showKnots){
+      drawCurve(ctx, base, rects[0], "기준 매듭", null, false);
+      drawCurve(ctx, base, rects[1], "변형 적용 위치", final.work, true);
+      drawCurve(ctx, encCurve, rects[2], encTitle, encWork, !!(encWork && encWork.length));
+    }else{
+      drawHiddenKnotPanel(ctx, rects[0], "기준 매듭");
+      drawHiddenKnotPanel(ctx, rects[1], "변형 적용 위치");
+      drawHiddenKnotPanel(ctx, rects[2], encTitle);
+    }
+
+    ctx.fillStyle = "#8a9bb3";
+    ctx.font = "9.5px ui-monospace, monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(anim
+      ? "암호화 화면: 재생 버튼으로 암호화된 매듭 칸 안에서 기준 매듭부터 순서대로 꼬인다."
+      : "암호화 화면: 평소에는 최종 암호화된 매듭만 표시하고, 재생 버튼을 누르면 꼬이는 과정을 보여준다.", 18, H-22);
+  }
+
+  currentReportReady = true;
+  if(updateChecksum) updateOverlay(S, baseId);
+}
+
+/* 현재 S와 K0로 검산값 C를 계산하고 화면 우측 상단의 요약창을 갱신한다. */
+async function updateOverlay(S, baseId="3_1"){
+  const C = await localChecksumC(S, baseId);
+  const {reduced} = freeReduce(S);
+  currentC = C;
+  document.getElementById("sgBase").textContent = baseKnotName(baseId).replace("기약매듭 ", "");
+  document.getElementById("sgLen").textContent = String(S.length);
+  document.getElementById("sgReduced").textContent = String(reduced.length);
+  document.getElementById("sgC").textContent = C.slice(0,12)+"...";
+}
+
+
+
+
+/* 순서열 전체를 제한된 프레임 수로 나누어 애니메이션에서 보여 줄 prefix 길이들을 정한다. */
+function buildKnotAnimationSteps(length, maxFrames=KNOT_ANIM_MAX_FRAMES){
+  const L = Math.max(0, length|0);
+  if(L === 0) return [0];
+  const target = Math.max(6, Math.min(maxFrames, L + 1));
+  const stepSet = new Set([0, L]);
+  for(let i=1; i<target-1; i++){
+    const t = i / (target - 1);
+    const eased = 0.5 - 0.5*Math.cos(Math.PI*t);
+    stepSet.add(Math.max(0, Math.min(L, Math.round(eased * L))));
+  }
+  return [...stepSet].sort((a,b)=>a-b);
+}
+
+/* 진행 중인 매듭 변형 애니메이션을 중단하고 필요하면 현재 화면을 다시 그린다. */
+function stopKnotAnimation(redraw=false){
+  if(knotAnimation && knotAnimation.rafId) cancelAnimationFrame(knotAnimation.rafId);
+  knotAnimation = null;
+  updateKnotAnimationButton();
+  if(redraw) redrawCurrentStage();
+}
+
+/* S의 앞부분만 적용한 중간 매듭 곡선을 계산한다. 이미 만든 프레임은 캐시에서 재사용한다. */
+function getAnimatedCurveForPrefix(S, baseId, prefix, curveCache){
+  if(prefix <= 0) return makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES);
+  if(prefix >= S.length) return transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES);
+  if(curveCache.has(prefix)) return curveCache.get(prefix);
+  const curve = transformedKnot(S.slice(0, prefix), baseId, KNOT_VISUAL_SAMPLES);
+  curveCache.set(prefix, curve);
+  return curve;
+}
+
+/* 현재 화면에 재생 중인 애니메이션이 맞는 S와 K0에 대한 것인지 확인한다. */
+function activeAnimationFor(view, S, baseId){
+  if(!knotAnimation || knotAnimation.view !== view) return null;
+  if(knotAnimation.S !== S || knotAnimation.baseId !== baseId) return null;
+  return knotAnimation;
+}
+
+/* 암호화는 S를 앞에서부터 적용하고, 복호화는 반대 방향으로 진행하는 매듭 변형 애니메이션을 시작한다. */
+function startKnotAnimation(view, S, baseId, direction="encrypt"){
+  stopKnotAnimation(false);
+  const ascending = buildKnotAnimationSteps(S.length);
+  const steps = direction === "decrypt" ? ascending.slice().reverse() : ascending;
+  knotAnimation = {
+    view, S, baseId, direction, steps,
+    currentIndex:0, startTs:null, frameMs:KNOT_ANIM_FRAME_MS,
+    curveCache:new Map(), rafId:0, done:false
+  };
+  updateKnotAnimationButton();
+
+  const tick = (ts) => {
+    if(!knotAnimation || knotAnimation.view !== view || knotAnimation.S !== S || knotAnimation.baseId !== baseId) return;
+    if(knotAnimation.startTs === null) knotAnimation.startTs = ts;
+    const elapsed = ts - knotAnimation.startTs;
+    const idx = Math.min(knotAnimation.steps.length - 1, Math.floor(elapsed / knotAnimation.frameMs));
+    knotAnimation.currentIndex = idx;
+    knotAnimation.done = idx >= knotAnimation.steps.length - 1;
+    drawReport(S, view, currentViewStatus || "", baseId, false);
+    updateKnotAnimationButton();
+    if(!knotAnimation.done){
+      knotAnimation.rafId = requestAnimationFrame(tick);
+    }
+  };
+
+  drawReport(S, view, currentViewStatus || "", baseId, false);
+  knotAnimation.rafId = requestAnimationFrame(tick);
+}
+
+/* 현재 모드의 S와 K0를 읽어 해당 애니메이션을 재생한다. */
+function playCurrentKnotAnimation(){
+  const state = modeState[currentView];
+  if(!state || !state.S || !state.S.length) return;
+  if(currentView === "verify") return;
+  const direction = currentView === "decrypt" ? "decrypt" : "encrypt";
+  startKnotAnimation(currentView, state.S, state.baseId, direction);
+}
+
+/* 애니메이션 재생 가능 여부와 버튼 문구를 현재 상태에 맞게 바꾼다. */
+function updateKnotAnimationButton(){
+  const btn = document.getElementById("knotAnimationBtn");
+  if(!btn) return;
+  const state = modeState[currentView];
+  const available = !!(state && state.S && state.S.length && currentView !== "verify");
+  btn.disabled = !available;
+  btn.classList.toggle("on", !!knotAnimation && knotAnimation.view === currentView && !knotAnimation.done);
+  if(!available){
+    btn.textContent = "재생 대기";
+    btn.title = "암호화 또는 복호화를 먼저 실행하세요.";
+  }else if(knotAnimation && knotAnimation.view === currentView && !knotAnimation.done){
+    btn.textContent = "재생 중";
+    btn.title = "현재 매듭 변형 과정을 재생 중입니다.";
+  }else{
+    btn.textContent = currentView === "decrypt" ? "풀기 재생" : "꼬임 재생";
+    btn.title = currentView === "decrypt"
+      ? "암호화된 매듭이 기준 매듭으로 풀리는 과정을 재생합니다."
+      : "암호화된 매듭 칸 안에서 기준 매듭부터 꼬이는 과정을 재생합니다.";
+  }
+}
+
+/* 매듭 보이기/숨기기 상태에 따라 버튼 표시를 갱신한다. */
+function updateKnotVisibilityButton(){
+  const btn = document.getElementById("knotVisibilityBtn");
+  if(!btn) return;
+  btn.textContent = "매듭 보이기";
+  btn.classList.toggle("on", showKnots);
+  btn.title = showKnots
+    ? "현재 매듭 그림이 보입니다. 클릭하면 모든 매듭 그림을 숨깁니다."
+    : "현재 매듭 그림이 숨겨져 있습니다. 클릭하면 모든 매듭 그림을 보입니다.";
+}
+
+/* 중앙 화면의 매듭 그림 표시 여부를 전환한다. */
+function toggleKnotVisibility(){
+  showKnots = !showKnots;
+  updateKnotVisibilityButton();
+  redrawCurrentStage();
+}
+
+/* ============================================================
+   3-1. Interactive rotation / zoom
+============================================================ */
+
+/* 여러 번 연속 호출되더라도 한 프레임에 한 번만 캔버스를 다시 그리도록 요청을 합친다. */
+function redrawCurrentStage(){
+  if(redrawPending) return;
+  redrawPending = true;
+
+  requestAnimationFrame(() => {
+    redrawPending = false;
+    const state = modeState[currentView];
+    if(state) drawReport(state.S, currentView, state.statusText || "", state.baseId, false);
+    else clearStageForMode(currentView);
+  });
+}
+
+/* 회전각과 확대율이 지나치게 커지거나 작아지지 않도록 범위를 제한한다. */
+function clampView(){
+  viewRotX = Math.max(-1.45, Math.min(1.45, viewRotX));
+  viewZoom = Math.max(0.55, Math.min(2.25, viewZoom));
+}
+
+/* 마우스·터치 드래그 회전, 휠 확대, 더블클릭 초기화 기능을 캔버스에 연결한다. */
+function initInteractiveStage(){
+  const stage = document.getElementById("stage");
+
+  stage.addEventListener("mousedown", e => {
+    viewDragging = true;
+    viewLastX = e.clientX;
+    viewLastY = e.clientY;
+  });
+
+  window.addEventListener("mouseup", () => {
+    viewDragging = false;
+  });
+
+  window.addEventListener("mousemove", e => {
+    if(!viewDragging) return;
+    const dx = e.clientX - viewLastX;
+    const dy = e.clientY - viewLastY;
+    viewRotY += dx * 0.010;
+    viewRotX += dy * 0.010;
+    viewLastX = e.clientX;
+    viewLastY = e.clientY;
+    clampView();
+    redrawCurrentStage();
+  });
+
+  stage.addEventListener("wheel", e => {
+    e.preventDefault();
+    viewZoom *= Math.exp(-e.deltaY * 0.0012);
+    clampView();
+    redrawCurrentStage();
+  }, {passive:false});
+
+  stage.addEventListener("dblclick", () => {
+    viewRotX = 0.45;
+    viewRotY = 0.62;
+    viewZoom = 1.0;
+    redrawCurrentStage();
+  });
+
+  stage.addEventListener("touchstart", e => {
+    if(!e.touches.length) return;
+    viewDragging = true;
+    viewLastX = e.touches[0].clientX;
+    viewLastY = e.touches[0].clientY;
+  }, {passive:true});
+
+  stage.addEventListener("touchend", () => {
+    viewDragging = false;
+  });
+
+  stage.addEventListener("touchmove", e => {
+    if(!viewDragging || !e.touches.length) return;
+    e.preventDefault();
+    const dx = e.touches[0].clientX - viewLastX;
+    const dy = e.touches[0].clientY - viewLastY;
+    viewRotY += dx * 0.010;
+    viewRotX += dy * 0.010;
+    viewLastX = e.touches[0].clientX;
+    viewLastY = e.touches[0].clientY;
+    clampView();
+    redrawCurrentStage();
+  }, {passive:false});
+}
+
+
+/* ============================================================
+   4. UI operations
+============================================================ */
+
+/* 암호화, 복호화, 검증 중 선택한 모드의 입력창과 출력 결과를 화면에 표시한다. */
+function setMode(mode){
+  stopKnotAnimation(false);
+  currentView = mode;
+
+  for(const b of document.querySelectorAll("#modeSeg button")){
+    b.classList.toggle("on", b.dataset.mode === mode);
+  }
+
+  document.getElementById("encryptBox").style.display = mode==="encrypt" ? "" : "none";
+  document.getElementById("decryptBox").style.display = mode==="decrypt" ? "" : "none";
+  document.getElementById("verifyBox").style.display = mode==="verify" ? "" : "none";
+
+  const show = (id, yes) => { const el = document.getElementById(id); if(el) el.style.display = yes ? "" : "none"; };
+
+  if(mode === "encrypt"){
+    document.getElementById("rightTitle").textContent = "암호화 출력";
+    document.getElementById("seqLabel").textContent = "암호화에 사용된 Reidemeister 순서열 S";
+    document.getElementById("checksumLabel").textContent = "생성된 로컬 검산값 C";
+    show("sectionSeq", true);
+    show("sectionToken", true);
+    show("sectionPacket", true);
+    show("sectionChecksum", true);
+    document.querySelector(".stage-tag b").textContent = "K0 / 변형 위치 / S(K0)";
+  }
+  else if(mode === "decrypt"){
+    document.getElementById("rightTitle").textContent = "복호화 출력";
+    document.getElementById("seqLabel").textContent = "복호화에 사용된 Reidemeister 순서열 S";
+    show("sectionSeq", true);
+    show("sectionToken", false);
+    show("sectionPacket", false);
+    show("sectionChecksum", false);
+    document.querySelector(".stage-tag b").textContent = "S(K0) / 복호화된 K0";
+  }
+  else{
+    document.getElementById("rightTitle").textContent = "검증 출력";
+    document.getElementById("seqLabel").textContent = "검증에 사용된 Reidemeister 순서열 S";
+    document.getElementById("checksumLabel").textContent = "계산된 로컬 검산값 C";
+    show("sectionSeq", true);
+    show("sectionToken", false);
+    show("sectionPacket", false);
+    show("sectionChecksum", true);
+    document.querySelector(".stage-tag b").textContent = "S(K0) / C 비교";
+  }
+
+  const state = modeState[mode];
+  if(state){
+    restoreModeOutputs(mode, state);
+    drawReport(state.S, mode, state.statusText || "", state.baseId);
+  }else{
+    clearModeOutputs(mode);
+    clearStageForMode(mode);
+  }
+  updateKnotAnimationButton();
+}
+
+/* 아직 실행 결과가 없을 때 모드별 안내 문구를 만든다. */
+function stageEmptyMessage(mode){
+  if(mode === "encrypt") return ["아직 암호화를 실행하지 않았습니다.", ""];
+  if(mode === "decrypt") return ["아직 복호화를 실행하지 않았습니다.", ""];
+  return ["아직 검증을 실행하지 않았습니다.", ""];
+}
+
+/* 선택한 모드에 저장된 결과가 없으면 중앙 캔버스를 초기 상태로 비운다. */
+function clearStageForMode(mode){
+  if(knotAnimation && knotAnimation.view === mode) stopKnotAnimation(false);
+  currentS = [];
+  currentWork = [];
+  currentBaseId = null;
+  currentReportReady = false;
+  currentView = mode;
+  currentViewStatus = "";
+
+  const canvas = document.getElementById("stageCanvas");
+  const stage = document.getElementById("stage");
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = stage.clientWidth*dpr;
+  canvas.height = stage.clientHeight*dpr;
+  canvas.style.width = stage.clientWidth + "px";
+  canvas.style.height = stage.clientHeight + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const W = stage.clientWidth, H = stage.clientHeight;
+  ctx.clearRect(0,0,W,H);
+  const [line1,line2] = stageEmptyMessage(mode);
+  ctx.fillStyle = "#54657d";
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(line1, W/2, H/2 - 10);
+  ctx.fillText(line2, W/2, H/2 + 14);
+  document.getElementById("sgBase").textContent = "—";
+  document.getElementById("sgLen").textContent = "—";
+  document.getElementById("sgReduced").textContent = "—";
+  document.getElementById("sgC").textContent = "—";
+}
+
+/* 오른쪽 출력창의 토큰, 패킷, 검산값, 순서열을 모드에 맞게 초기화한다. */
+function clearModeOutputs(mode){
+  if(mode === "encrypt"){
+    setText("seqSymbols", "아직 암호화를 실행하지 않았습니다.");
+    setText("seqSummary", "아직 암호화를 실행하지 않았습니다.");
+    setText("secretToken", "암호화 실행 후 표시됩니다.");
+    setText("cipherPacket", "암호화 실행 후 표시됩니다.");
+    setText("checksumBox", "—");
+    setText("processBox", "암호화 실행 후 S 생성, KICD seed, VBC 라운드, XDL 전역 확산층, 태그 생성 과정이 표시됩니다.");
+  }
+  else if(mode === "decrypt"){
+    setText("seqSymbols", "아직 복호화를 실행하지 않았습니다.");
+    setText("seqSummary", "복호화 모드에서는 복호화 실행 후 사용된 S 요약만 표시됩니다.");
+    setText("checksumBox", "—");
+    setText("processBox", "복호화 실행 후 패킷 해제, 태그 검증, XDL 역확산층, VBC 역변환 과정이 표시됩니다.");
+  }
+  else{
+    setText("seqSymbols", "아직 검증을 실행하지 않았습니다.");
+    setText("seqSummary", "검증 모드에서는 검증 실행 후 사용된 S 요약만 표시됩니다.");
+    setText("checksumBox", "—");
+    setText("processBox", "검증 모드에서는 S 토큰 복원과 C 재계산 결과를 확인합니다.");
+  }
+}
+
+/* 다른 모드로 갔다 돌아와도 이전 실행 결과가 유지되도록 저장된 상태를 다시 화면에 채운다. */
+function restoreModeOutputs(mode, state){
+  setText("seqSymbols", state.seqSymbols || "—");
+  setText("seqSummary", state.seqSummary || "—");
+  if(mode === "encrypt"){
+    setText("secretToken", state.token || "—");
+    setText("cipherPacket", state.packet || "—");
+    setText("checksumBox", state.checksum || "—");
+  }
+  else if(mode === "verify"){
+    setText("checksumBox", state.checksum || "—");
+  }
+  setText("processBox", state.process || getProcessTraceText());
+}
+
+/* 지정한 HTML 요소의 표시 문구를 바꾼다. */
+function setText(id, value){ const el = document.getElementById(id); if(el) el.textContent = value; }
+/* 입력창의 값을 읽고 앞뒤 공백을 제거한다. */
+function getValue(id){ return document.getElementById(id).value.trim(); }
+
+/* /knottest 전용으로 변형과 역변형이 서로 상쇄되는 순서열을 만든다. */
+function generateKnotTestSequence(length=72, maxLoc=4096){
+  // /knottest 전용 랜덤 순서열.
+  // RⅠ, RⅡ, RⅢ은 일반 암호화처럼 균등 확률로 선택한다.
+  // 즉시 상쇄되는 역변환 쌍은 테스트 시각화를 위해 의도적으로 넣지 않는다.
+  validateLength(length, maxLoc);
+  const S = [];
+  for(let i=0; i<length; i++){
+    // RⅠ, RⅡ, RⅢ을 정확히 같은 확률 1/3로 선택한다.
+    const T = uniformBounded(3) + 1;
+    const D = uniformBounded(2) ? 1 : -1;
+    const L = uniformBounded(maxLoc);
+    S.push({T, D, L});
+  }
+  return S;
+}
+
+/* 자명매듭에 상쇄 순서열을 적용하여 시각화와 길이 보존이 정상 작동하는지 시험한다. */
+async function runKnotTest(){
+  stopKnotAnimation(false);
+  resetProcessTrace("/knottest · unknot 꼬임 테스트");
+  const baseId = "0_1";
+  const rawLength = Number(document.getElementById("seqLen").value);
+  const rawMaxLoc = Number(document.getElementById("maxLoc").value);
+  const length = Number.isInteger(rawLength) ? Math.max(16, Math.min(rawLength, 160)) : 72;
+  const maxLoc = Number.isInteger(rawMaxLoc) ? Math.max(2, Math.min(rawMaxLoc, 1 << 21)) : 4096;
+  const S = generateKnotTestSequence(length, maxLoc);
+  appendProcessTrace("0. /knottest 명령어 감지 — 실제 암호화는 수행하지 않습니다.");
+  appendProcessTrace("1. 기준 매듭 K0 = unknot 0_1");
+  appendProcessTrace(`2. 랜덤 테스트용 Reidemeister 순서열 생성: |S|=${S.length}, max_loc=${maxLoc}`);
+  appendProcessTrace("3. 이 테스트는 S 토큰/암호문 패킷을 만들지 않고, 시각화용 꼬임 과정만 보여줍니다.");
+  appendProcessTrace("4. 일반 암호화의 무작위 K0 후보에는 unknot 0_1을 넣지 않습니다.");
+
+  const state = {
+    S,
+    baseId,
+    baseCurve: makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES),
+    finalCurve: transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES),
+    renderMode:knotRenderMode,
+    statusText:"",
+    seqSymbols:sequenceSymbols(S, 8),
+    seqSummary:sequenceSummary(S),
+    token:"/knottest 시각화 테스트 모드 — S 토큰을 생성하지 않음",
+    packet:"/knottest 시각화 테스트 모드 — 암호문 패킷을 생성하지 않음",
+    checksum:"TEST-MODE",
+    process:getProcessTraceText(),
+    result:"/knottest 랜덤 꼬임 테스트 실행 완료"
+  };
+  modeState.encrypt = state;
+  restoreModeOutputs("encrypt", state);
+  setText("secretToken", state.token);
+  setText("cipherPacket", state.packet);
+  setText("checksumBox", state.checksum);
+  document.getElementById("sgBase").textContent = "unknot 0_1";
+  document.getElementById("sgLen").textContent = String(S.length);
+  document.getElementById("sgReduced").textContent = String(freeReduce(S).reduced.length);
+  document.getElementById("sgC").textContent = "TEST";
+  drawReport(S, "encrypt", "", baseId, false);
+  updateKnotAnimationButton();
+  startKnotAnimation("encrypt", S, baseId, "encrypt");
+}
+
+/* 암호화 버튼의 전체 실행 흐름이다. 입력 검사 → S·K0 생성 → 암호화 → 토큰·패킷 출력 → 매듭 시각화 갱신을 수행한다. */
+async function runEncrypt(){
+  stopKnotAnimation(false);
+  try{
+    resetProcessTrace("암호화 과정");
+    const plain = getValue("plainText");
+    if(plain === "/devtestKICD"){
+      openDevLab();
+      appendProcessTrace("KICD 개발자용 실험실을 열었습니다. 이 명령어는 암호화되지 않습니다.");
+      return;
+    }
+    if(plain === "/knottest"){
+      await runKnotTest();
+      return;
+    }
+    if(!plain) throw new Error("원문 텍스트를 입력하세요.");
+    const length = Number(document.getElementById("seqLen").value);
+    const maxLoc = Number(document.getElementById("maxLoc").value);
+    validateLength(length, maxLoc);
+
+    /* v4: seed 없음. S를 직접 랜덤 생성 — S 자체가 비밀 */
+    const baseId = randomBaseId();
+    appendProcessTrace(`0. 기준 매듭 K0 선택: ${baseKnotName(baseId)}`);
+    await processYield();
+    const S = generateSequence(length, maxLoc);
+    appendProcessTrace(`0-1. Reidemeister 순서열 S 생성 완료: |S|=${S.length}, max_loc=${maxLoc} — 바로 암호화 과정에 반영`);
+    await processYield();
+    const token = sequenceToToken(S, baseId);
+    appendProcessTrace(`0-2. 비밀 S 토큰 생성: RSD3 내부 포맷 마스킹 + K/I/C/D 마커 적용 (${token.length}자)`);
+    await processYield();
+    const packet = await encryptText(plain, S, baseId);
+    const C = await localChecksumC(S, baseId);
+    appendProcessTrace(`8. 로컬 검산값 C 계산: ${C.slice(0,32)}...`);
+
+    const tokenLen = token.length;
+    const completionSummary =
+      `암호화 완료. (v4.3 KICD-VBC-XDL · Variable Block Cipher + Cross-block Diffusion Layer)\n` +
+      `순서열 길이: ${length}  |  토큰 길이: ${tokenLen}자\n` +
+      `선택된 K0: ${baseKnotName(baseId)}\n` +
+      `K0 후보 풀: ${KNOT_PRESETS.length}개`;
+    appendProcessTrace("");
+    appendProcessTrace(completionSummary);
+
+    const state = {
+      S,
+      baseId,
+      baseCurve: makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES),
+      finalCurve: transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES),
+      renderMode:knotRenderMode,
+      statusText:"",
+      seqSymbols:sequenceSymbols(S, 8),
+      seqSummary:sequenceSummary(S),
+      token,
+      packet,
+      checksum:C,
+      process:getProcessTraceText(),
+      result:completionSummary
+    };
+    modeState.encrypt = state;
+    restoreModeOutputs("encrypt", state);
+    drawReport(S, "encrypt", "", baseId);
+    updateKnotAnimationButton();
+  }catch(e){
+    appendProcessTrace("암호화 실패: " + e.message);
+  }
+}
+
+/* 복호화 버튼의 전체 실행 흐름이다. S 토큰 복원 → 패킷 해석 → 인증 검증 → 평문 복원 → 화면 갱신을 수행한다. */
+async function runDecrypt(){
+  stopKnotAnimation(false);
+  try{
+    resetProcessTrace("복호화 과정");
+    const packet = getValue("decPacket");
+    const token = getValue("decToken");
+    /* v4: tokenToSecret은 동기 함수 (언팩만 하면 됨) */
+    const secret = tokenToSecret(token);
+    const S = secret.S;
+    const baseId = secret.baseId;
+    appendProcessTrace(`0. S 토큰 복원: K0=${baseKnotName(baseId)}, |S|=${S.length}`);
+    await processYield();
+    const plain = await decryptText(packet, S, baseId);
+    const C = await localChecksumC(S, baseId);
+    appendProcessTrace(`7. 로컬 검산값 C 재계산: ${C.slice(0,32)}...`);
+    appendProcessTrace("");
+    appendProcessTrace("복호화 완료:\n\n" + plain);
+
+    const state = {
+      S,
+      baseId,
+      baseCurve: makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES),
+      finalCurve: transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES),
+      renderMode:knotRenderMode,
+      statusText:"",
+      seqSymbols:sequenceSymbols(S, 8),
+      seqSummary:sequenceSummary(S),
+      checksum:C,
+      process:getProcessTraceText(),
+      result:"복호화 완료:\n\n" + plain
+    };
+    modeState.decrypt = state;
+    restoreModeOutputs("decrypt", state);
+    drawReport(S, "decrypt", "", baseId);
+    updateKnotAnimationButton();
+  }catch(e){
+    appendProcessTrace("복호화 실패: 암호문이 변조되었거나 S 토큰이 틀렸습니다.\n" + e.message);
+  }
+}
+
+/* 입력된 S 토큰으로 검산값 C를 다시 계산하여 기대값과 일치하는지 확인한다. */
+async function runVerify(){
+  stopKnotAnimation(false);
+  try{
+    resetProcessTrace("검증 과정");
+    const token = getValue("verToken");
+    const expected = getValue("expectedC");
+    const secret = tokenToSecret(token);
+    const S = secret.S;
+    const baseId = secret.baseId;
+    appendProcessTrace(`1. S 토큰 복원: K0=${baseKnotName(baseId)}, |S|=${S.length}`);
+    const actual = await localChecksumC(S, baseId);
+    appendProcessTrace(`2. KICD 로컬 검산값 C 재계산: ${actual.slice(0,32)}...`);
+    const ok = actual === expected;
+    const statusText = ok
+      ? "일치\n계산 C = " + actual.slice(0,24) + "...\n기대 C = " + expected.slice(0,24) + "..."
+      : "불일치\n계산 C = " + actual.slice(0,24) + "...\n기대 C = " + expected.slice(0,24) + "...";
+
+    const verifySummary = (ok ? "일치: 이 S 토큰으로 C가 재현됩니다." : "불일치: 기대 C와 계산 C가 다릅니다.") +
+      "\n\n기대 C:\n" + expected + "\n\n계산 C:\n" + actual;
+    appendProcessTrace("");
+    appendProcessTrace(verifySummary);
+
+    const state = {
+      S,
+      baseId,
+      baseCurve: makeBaseKnot(baseId, KNOT_VISUAL_SAMPLES),
+      finalCurve: transformedKnot(S, baseId, KNOT_VISUAL_SAMPLES),
+      statusText,
+      seqSymbols:sequenceSymbols(S, 8),
+      seqSummary:sequenceSummary(S),
+      checksum:actual,
+      process:getProcessTraceText(),
+      result:verifySummary
+    };
+    modeState.verify = state;
+    restoreModeOutputs("verify", state);
+    drawReport(S, "verify", statusText, baseId);
+    updateKnotAnimationButton();
+  }catch(e){
+    appendProcessTrace("검증 실패: " + e.message);
+  }
+}
+
+/* 현재 중앙 캔버스에 그려진 보고서 화면을 PNG 파일로 저장한다. */
+function downloadReport(){
+  if(!currentReportReady){
+    setText("processBox", "저장할 보고서가 없습니다. 먼저 암호화, 복호화 또는 검증을 실행하세요.");
+    return;
+  }
+  const canvas = document.getElementById("stageCanvas");
+  const a = document.createElement("a");
+  a.href = canvas.toDataURL("image/png");
+  a.download = "knot_visual_report.png";
+  a.click();
+}
+
+/* 지정한 출력창의 내용을 클립보드에 복사한다. */
+async function copyText(id){
+  const text = document.getElementById(id).textContent;
+  await navigator.clipboard.writeText(text);
+  setText("resultBox", "복사 완료: " + id);
+}
+
+
+/* ============================================================
+   4-1. Hidden KICD developer lab
+============================================================ */
+
+/* 숨겨진 KICD 개발자 실험실 창을 연다. */
+function openDevLab(){
+  const lab = document.getElementById("devLab");
+  if(!lab) return;
+  lab.classList.add("open");
+  lab.setAttribute("aria-hidden", "false");
+}
+
+/* 개발자 실험실 창을 닫는다. */
+function closeDevLab(){
+  const lab = document.getElementById("devLab");
+  if(!lab) return;
+  lab.classList.remove("open");
+  lab.setAttribute("aria-hidden", "true");
+}
+
+/* 개발자 실험실의 출력 내용을 새 문자열로 교체한다. */
+function devLog(text){
+  const out = document.getElementById("devLabOut");
+  if(out){
+    out.textContent = text;
+    out.scrollTop = out.scrollHeight;
+  }
+}
+
+/* 개발자 실험 로그 뒤에 새 줄을 추가한다. */
+function devAppendLog(line){
+  const out = document.getElementById("devLabOut");
+  if(!out) return;
+  out.textContent += (out.textContent ? "\n" : "") + line;
+  out.scrollTop = out.scrollHeight;
+}
+
+/* 반복 실험 중 브라우저 화면이 멈춘 것처럼 보이지 않도록 잠시 제어권을 넘긴다. */
+function devYield(){
+  return new Promise(resolve => requestAnimationFrame(resolve));
+}
+
+/* 0 이상 max 미만의 무작위 인덱스를 뽑는다. */
+function randomIndex(max){
+  const b = crypto.getRandomValues(new Uint32Array(1))[0];
+  return b % Math.max(1, max);
+}
+
+/* 실험에서 원본 S가 바뀌지 않도록 순서열을 깊은 복사한다. */
+function cloneSequence(S){
+  return S.map(m => ({T:m.T, D:m.D, L:m.L}));
+}
+
+/* 같은 길이의 두 16진수 다이제스트 사이에서 서로 다른 비트 수와 비율을 계산한다. */
+function hammingHex(a,b){
+  const n = Math.min(a.length,b.length);
+  let dist = 0;
+  for(let i=0;i<n;i+=2){
+    const x = parseInt(a.slice(i,i+2),16) ^ parseInt(b.slice(i,i+2),16);
+    dist += popcount32(x);
+  }
+  return dist + Math.abs(a.length-b.length)*4;
+}
+
+/* 눈사태 효과를 확인하기 위해 S의 종류, 방향, 위치 또는 순서를 아주 조금 바꾼다. */
+function mutateSequence(S, kind, maxLoc){
+  const out = cloneSequence(S);
+  if(!out.length) return out;
+  const i = randomIndex(out.length);
+  if(kind === "L+1"){
+    out[i].L = (out[i].L + 1) % maxLoc;
+  }else if(kind === "D flip"){
+    out[i].D *= -1;
+  }else if(kind === "T shift"){
+    out[i].T = (out[i].T % 3) + 1;
+  }else if(kind === "swap"){
+    const j = (i + 1) % out.length;
+    [out[i], out[j]] = [out[j], out[i]];
+  }else if(kind === "insert inverse"){
+    const m = out[i];
+    out.splice(i+1, 0, {T:m.T, D:-m.D, L:m.L});
+  }
+  return out;
+}
+
+/* 개발자 실험에서 선택한 기준 매듭을 반환하고, 무작위 설정이면 하나를 새로 뽑는다. */
+function devBaseId(){
+  const mode = document.getElementById("devBaseMode").value;
+  return mode === "random" ? randomBaseId() : mode;
+}
+
+/* 개발자 실험에서 세부 과정 로그를 표시할지 확인한다. */
+function devShowProcess(){
+  const el = document.getElementById("devShowProcess");
+  return !!(el && el.checked);
+}
+
+/* 긴 다이제스트의 앞뒤 일부만 남겨 간단히 표시한다. */
+function shortDigest(hex){
+  if(!hex) return "—";
+  return hex.slice(0, 12) + "..." + hex.slice(-8);
+}
+
+/* KICD 특징 행렬의 일부 행과 열만 잘라 사람이 확인할 수 있는 형태로 만든다. */
+function matrixPreview(M, maxRows=5, maxCols=5){
+  const rows = Math.min(maxRows, M.length);
+  const cols = M.length ? Math.min(maxCols, M[0].length) : 0;
+  const lines = [];
+  for(let r=0; r<rows; r++){
+    const vals = [];
+    for(let c=0; c<cols; c++) vals.push(String(M[r][c]).slice(0, 10));
+    lines.push(`row ${String(r).padStart(2)}: ` + vals.join("  "));
+  }
+  if(M.length > rows || (M[0] && M[0].length > cols)) lines.push("... preview truncated");
+  return lines.join("\n");
+}
+
+/* 해밍거리 실험값의 평균, 최솟값, 최댓값과 충돌 횟수를 요약한다. */
+function summarizeMetric(name, vals, collisions){
+  const n = vals.length || 1;
+  const avg = vals.reduce((a,b)=>a+b,0)/n;
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const pass = avg >= 118 && avg <= 138 && collisions === 0;
+  return `${name.padEnd(15)} 평균 ${avg.toFixed(2).padStart(7)} bit | 최소 ${String(min).padStart(3)} | 최대 ${String(max).padStart(3)} | 완전충돌 ${String(collisions).padStart(3)} | ${pass ? "OK" : "CHECK"}`;
+}
+
+/* 여러 무작위 S를 조금씩 변형하여 KICD 출력의 비트 변화율과 완전 충돌 횟수를 측정한다. */
+async function runDevAvalancheTest(){
+  const btn = document.getElementById("devRunAvalanche");
+  try{
+    const iter = Number(document.getElementById("devIter").value);
+    const len = Number(document.getElementById("devLen").value);
+    const maxLoc = Number(document.getElementById("devMaxLoc").value);
+    validateLength(len, maxLoc);
+    if(!Number.isInteger(iter) || iter < 8 || iter > 1000) throw new Error("반복 횟수는 8~1000 사이여야 합니다.");
+
+    const kinds = ["L+1", "D flip", "T shift", "swap", "insert inverse"];
+    const dist = Object.fromEntries(kinds.map(k => [k, []]));
+    const coll = Object.fromEntries(kinds.map(k => [k, 0]));
+    const showProcess = devShowProcess();
+    const started = performance.now();
+
+    if(btn){
+      btn.disabled = true;
+      btn.textContent = "실험 진행 중...";
+    }
+
+    devLog("KICD v4.1 · avalanche/collision test");
+    devAppendLog(`반복=${iter}, |S|=${len}, max_loc=${maxLoc}, digest=256bit`);
+    devAppendLog("목표: 평균 해밍거리 128bit 근처, 완전충돌 0회");
+    devAppendLog(showProcess ? "과정 로그: ON — 각 반복이 끝날 때마다 실시간으로 기록합니다." : "과정 로그: OFF — 진행률과 최종 요약만 표시합니다.");
+    devAppendLog("────────────────────────────────────────────────────────");
+    await devYield();
+
+    for(let t=0;t<iter;t++){
+      const baseId = devBaseId();
+      const S = generateSequence(len, maxLoc);
+      const reducedLen = freeReduce(S).reduced.length;
+      const h0 = localChecksumC(S, baseId);
+      const iterParts = [];
+
+      for(const k of kinds){
+        const M = mutateSequence(S, k, maxLoc);
+        const h1 = localChecksumC(M, baseId);
+        const d = hammingHex(h0, h1);
+        dist[k].push(d);
+        if(h0 === h1) coll[k]++;
+        iterParts.push(`${k}=${String(d).padStart(3)}${h0===h1 ? "*" : ""}`);
+      }
+
+      if(showProcess){
+        devAppendLog(
+          `[${String(t+1).padStart(3,"0")}/${String(iter).padStart(3,"0")}] ` +
+          `K0=${baseKnotName(baseId).replace("기약매듭 ","")} | ` +
+          `reduced=${String(reducedLen).padStart(3)} | H0=${shortDigest(h0)} | ` +
+          iterParts.join(" | ")
+        );
+      }else if((t+1) === 1 || (t+1) === iter || (t+1) % Math.max(1, Math.ceil(iter/10)) === 0){
+        devLog(
+          "KICD v4.1 · avalanche/collision test\n" +
+          `반복=${iter}, |S|=${len}, max_loc=${maxLoc}, digest=256bit\n` +
+          `진행률: ${t+1}/${iter} (${(((t+1)/iter)*100).toFixed(1)}%)`
+        );
+      }
+
+      await devYield();
+    }
+
+    const elapsed = performance.now() - started;
+    if(showProcess){
+      devAppendLog("────────────────────────────────────────────────────────");
+      devAppendLog("[최종 요약]");
+      devAppendLog(`시간=${elapsed.toFixed(0)}ms`);
+      for(const k of kinds) devAppendLog(summarizeMetric(k, dist[k], coll[k]));
+      devAppendLog("");
+      devAppendLog("표기: 각 반복 줄의 숫자는 H0와 변형 digest H1 사이의 해밍거리입니다. * 표시는 완전 충돌입니다.");
+    }else{
+      const lines = [];
+      lines.push("KICD v4.1 · avalanche/collision test");
+      lines.push(`반복=${iter}, |S|=${len}, max_loc=${maxLoc}, digest=256bit, 시간=${elapsed.toFixed(0)}ms`);
+      lines.push("목표: 평균 해밍거리 128bit 근처, 완전충돌 0회");
+      lines.push("");
+      for(const k of kinds) lines.push(summarizeMetric(k, dist[k], coll[k]));
+      lines.push("");
+      lines.push("과정 로그를 켜면 1회 반복이 끝날 때마다 [001/032] 형태의 로그가 실시간으로 누적됩니다.");
+      lines.push("판정 기준: L+1, D flip, T shift가 120~136bit 근처면 눈사태 효과가 비교적 양호합니다. swap/insert inverse는 구조적 변형 민감도 참고값입니다.");
+      devLog(lines.join("\n"));
+    }
+  }catch(e){
+    devLog("테스트 실패: " + e.message);
+  }finally{
+    if(btn){
+      btn.disabled = false;
+      btn.textContent = "눈사태/충돌 테스트";
+    }
+  }
+}
+
+/* 하나의 S에서 국소 특징 벡터와 KICD 행렬 일부를 직접 출력한다. */
+function runDevVector(){
+  try{
+    const len = Number(document.getElementById("devLen").value);
+    const maxLoc = Number(document.getElementById("devMaxLoc").value);
+    validateLength(len, maxLoc);
+    const baseId = devBaseId();
+    const S = generateSequence(len, maxLoc);
+    const C = localChecksumC(S, baseId);
+    const key = bytesToHex(deriveKicdXscPreviewKeyBytes(S, crypto.getRandomValues(new Uint8Array(16)), enc.encode("DEV-AAD"), baseId));
+    const M = buildInvariantMatrix(S, baseId);
+    const lines = [];
+    lines.push("KICD 단일 벡터");
+    lines.push(`K0=${baseKnotName(baseId)}`);
+    lines.push(`|S|=${S.length}, reduced=${freeReduce(S).reduced.length}`);
+    lines.push(`matrix=${M.length} × ${M[0].length}, windows=${KICD_WINDOWS.join(",")}, rounds=${KICD_ROUNDS}`);
+    lines.push(`C=${C}`);
+    lines.push(`KICD-VBC preview digest=${key}`);
+    if(devShowProcess()){
+      lines.push("");
+      lines.push("[실험 과정 로그]");
+      lines.push("1. 무작위 S 생성 → free reduction 적용");
+      lines.push("2. window 크기 5, 9, 17, 31로 국소 column 구성");
+      lines.push("3. 18개 row 특징량을 유한체 값으로 정규화");
+      lines.push(`4. ${KICD_ROUNDS}회 합성곱 + 행렬 permutation + 비선형 혼합`);
+      lines.push("5. squeeze 단계에서 256비트 C와 KICD-VBC preview digest 생성");
+      lines.push("");
+      lines.push("[행렬 미리보기]");
+      lines.push(matrixPreview(M, 5, 5));
+    }
+    lines.push("");
+    lines.push(sequenceSymbols(S.slice(0, Math.min(32,S.length)), 4));
+    if(S.length > 32) lines.push("... 이하 생략");
+    devLog(lines.join("\n"));
+  }catch(e){
+    devLog("벡터 생성 실패: " + e.message);
+  }
+}
+
+/* ============================================================
+   5. boot
+============================================================ */
+
+/* 마지막으로 각 버튼과 키보드·창 크기 이벤트를 실제 함수에 연결한다.
+   쉽게 말하면, 위에서 만든 모든 기능을 사용자의 클릭과 연결하는 마무리 단계이다. */
+document.querySelectorAll("#modeSeg button").forEach(b => {
+  b.addEventListener("click", () => setMode(b.dataset.mode));
+});
+
+document.getElementById("encryptBtn").addEventListener("click", runEncrypt);
+document.getElementById("decryptBtn").addEventListener("click", runDecrypt);
+document.getElementById("verifyBtn").addEventListener("click", runVerify);
+document.getElementById("downloadReportBtn").addEventListener("click", downloadReport);
+document.getElementById("downloadReportBtn2").addEventListener("click", downloadReport);
+
+document.getElementById("copySeqBtn").addEventListener("click", () => copyText("seqSymbols"));
+document.getElementById("copyTokenBtn").addEventListener("click", () => copyText("secretToken"));
+document.getElementById("copyPacketBtn").addEventListener("click", () => copyText("cipherPacket"));
+document.getElementById("copyCBtn").addEventListener("click", () => copyText("checksumBox"));
+document.getElementById("copyProcessBtn").addEventListener("click", () => copyText("processBox"));
+document.getElementById("knotVisibilityBtn").addEventListener("click", toggleKnotVisibility);
+document.getElementById("knotAnimationBtn").addEventListener("click", playCurrentKnotAnimation);
+
+document.getElementById("devLabClose").addEventListener("click", closeDevLab);
+document.getElementById("devRunAvalanche").addEventListener("click", runDevAvalancheTest);
+document.getElementById("devRunVector").addEventListener("click", runDevVector);
+document.getElementById("devClearOut").addEventListener("click", () => devLog("출력을 지웠습니다."));
+document.getElementById("devLab").addEventListener("click", e => {
+  if(e.target && e.target.id === "devLab") closeDevLab();
+});
+window.addEventListener("keydown", e => {
+  if(e.key === "Escape") closeDevLab();
+});
+
+
+document.getElementById("checksumHead").addEventListener("click", () => {
+  const overlay = document.getElementById("checksumOverlay");
+  const toggle = document.getElementById("checksumToggle");
+  const willCollapse = overlay.classList.contains("open");
+  overlay.classList.toggle("open", !willCollapse);
+  overlay.classList.toggle("collapsed", willCollapse);
+  if(toggle) toggle.textContent = willCollapse ? "<" : ">";
+});
+
+window.addEventListener("resize", () => {
+  const state = modeState[currentView];
+  if(state) drawReport(state.S, currentView, state.statusText || "", state.baseId, false);
+  else clearStageForMode(currentView);
+});
+
+/* 모든 모드의 저장 상태를 지우고 중앙 화면을 처음 상태로 되돌린다. */
+function clearStage(){
+  modeState = {encrypt:null, decrypt:null, verify:null};
+  clearStageForMode("encrypt");
+}
+
+(function init(){
+  modeState = {encrypt:null, decrypt:null, verify:null};
+  updateKnotVisibilityButton();
+  initInteractiveStage();
+  setMode("encrypt");
+})();
+</script>
+</body>
+</html>
